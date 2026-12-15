@@ -1,4 +1,4 @@
-name = "netviethrm"
+name = "nexrall-hr-demo"
 account_id = "6686de4107ae24b5df25827d98b5ffd5"
 main = "worker.js"
 compatibility_date = "2026-07-22"
