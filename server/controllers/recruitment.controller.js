@@ -175,8 +175,8 @@ export async function handlePublicRecruitmentRoutes(request, env, path, ctx, { r
     if (cvFile) {
       const fName = String(cvFile.name || 'CV.pdf').trim();
       const ext = fName.toLowerCase().split('.').pop();
-      if (!['pdf', 'doc', 'docx'].includes(ext)) {
-        return json({ error: 'File CV chỉ hỗ trợ định dạng PDF, DOC hoặc DOCX' }, 400);
+      if (!['pdf', 'doc', 'docx', 'png', 'jpg', 'jpeg', 'webp'].includes(ext)) {
+        return json({ error: 'File CV chỉ hỗ trợ định dạng PDF, DOC, DOCX, PNG, JPG hoặc WEBP' }, 400);
       }
       if (cvFile.size > 10 * 1024 * 1024) {
         return json({ error: 'Dung lượng file CV không được vượt quá 10 MB' }, 400);
@@ -775,9 +775,9 @@ export async function handleRecruitmentRoutes(request, env, me, path, url, { bro
 
     const fileName = String(file.name || 'CV-ung-vien.pdf').trim();
     const ext = fileName.toLowerCase().split('.').pop();
-    const contentType = String(file.type || (ext === 'pdf' ? 'application/pdf' : 'application/octet-stream')).toLowerCase();
-    if (!['pdf', 'doc', 'docx'].includes(ext)) {
-      return json({ error: `Định dạng .${ext} không được hỗ trợ (chỉ nhận PDF, DOC, DOCX)` }, 400);
+    const contentType = String(file.type || (ext === 'pdf' ? 'application/pdf' : ext === 'png' ? 'image/png' : (ext === 'jpg' || ext === 'jpeg') ? 'image/jpeg' : ext === 'webp' ? 'image/webp' : 'application/octet-stream')).toLowerCase();
+    if (!['pdf', 'doc', 'docx', 'png', 'jpg', 'jpeg', 'webp'].includes(ext)) {
+      return json({ error: `Định dạng .${ext} không được hỗ trợ (chỉ nhận PDF, DOC, DOCX, PNG, JPG, WEBP)` }, 400);
     }
     if (!Number.isFinite(file.size) || file.size < 1 || file.size > 10 * 1024 * 1024) {
       return json({ error: 'Dung lượng tệp CV phải từ 1 byte đến 10 MB' }, 400);
@@ -1268,11 +1268,11 @@ export async function handleRecruitmentRoutes(request, env, me, path, url, { bro
       const file = form.get('file');
       if (!file || typeof file.arrayBuffer !== 'function') return json({ error: 'Vui lòng chọn tệp CV' }, 400);
       const contentType = String(file.type || 'application/octet-stream').toLowerCase();
-      const allowedTypes = ['application/pdf', 'application/msword', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'];
+      const allowedTypes = ['application/pdf', 'application/msword', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'image/png', 'image/jpeg', 'image/webp'];
       const fileName = String(file.name || 'CV-ung-vien').trim();
       const ext = fileName.toLowerCase().split('.').pop();
-      if (!allowedTypes.includes(contentType) && !['pdf', 'doc', 'docx'].includes(ext)) {
-        return json({ error: 'CV chỉ nhận định dạng PDF, DOC hoặc DOCX' }, 400);
+      if (!allowedTypes.includes(contentType) && !['pdf', 'doc', 'docx', 'png', 'jpg', 'jpeg', 'webp'].includes(ext)) {
+        return json({ error: 'CV chỉ nhận định dạng PDF, DOC, DOCX, PNG, JPG hoặc WEBP' }, 400);
       }
       if (!Number.isFinite(file.size) || file.size < 1 || file.size > 10 * 1024 * 1024) {
         return json({ error: 'CV không được vượt quá 10 MB' }, 400);

@@ -1315,10 +1315,23 @@ export async function scoreCandidateWithGemini(env, candidate, jobOpening = null
   let parsed = null;
   let usedModel = '';
 
+  // Load stored CV binary (image or PDF <= 4MB) for Gemini Vision multimodal reading
+  let cvInlinePart = null;
+  if (candidate.cv_storage_key && String(candidate.cv_storage_key).startsWith('d1:candidate_cv:')) {
+    const cvRow = await env.DB.prepare(
+      'SELECT content_type, byte_size, base64_data FROM candidate_cv_files WHERE candidate_id = ?'
+    ).bind(candidate.id).first().catch(() => null);
+    const mime = String(cvRow?.content_type || candidate.cv_content_type || '').toLowerCase();
+    if (cvRow?.base64_data && Number(cvRow.byte_size || 0) <= 4 * 1024 * 1024 && (mime.startsWith('image/') || mime === 'application/pdf')) {
+      cvInlinePart = { inlineData: { mimeType: mime, data: cvRow.base64_data } };
+    }
+  }
+
   // 1. Primary: Google Gemini (supports both AI Studio AIza... and Vertex Express AQ.... keys)
   if (apiKey) {
     const isVertexExpress = apiKey.startsWith('AQ.');
     const candidateModels = ['gemini-2.5-flash', 'gemini-2.0-flash', 'gemini-flash-latest'];
+    const geminiParts = cvInlinePart ? [{ text: prompt }, cvInlinePart] : [{ text: prompt }];
     for (const model of candidateModels) {
       try {
         const url = isVertexExpress
@@ -1328,7 +1341,7 @@ export async function scoreCandidateWithGemini(env, candidate, jobOpening = null
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            contents: [{ role: 'user', parts: [{ text: prompt }] }],
+            contents: [{ role: 'user', parts: geminiParts }],
             generationConfig: {
               temperature: 0.2,
               maxOutputTokens: 512,

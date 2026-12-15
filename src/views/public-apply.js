@@ -125,8 +125,8 @@ export async function renderPublicApply(el, { slug = '', isAuthenticated = false
               </div>
 
               <div>
-                <label style="display:block;font-size:13px;font-weight:600;color:#334155;margin-bottom:5px;">Tải lên tệp CV (PDF, DOC, DOCX — tối đa 10 MB) <span style="color:#DC2626;">*</span></label>
-                <input id="pub-cv-file" type="file" required accept=".pdf,.doc,.docx,application/pdf" style="width:100%;padding:10px;border:1.5px dashed #EE4D2D;border-radius:10px;font-size:13px;background:#FFF7F5;"/>
+                <label style="display:block;font-size:13px;font-weight:600;color:#334155;margin-bottom:5px;">Tải lên tệp CV (PDF, DOC, DOCX, PNG, JPG — tối đa 10 MB) <span style="color:#DC2626;">*</span></label>
+                <input id="pub-cv-file" type="file" required accept=".pdf,.doc,.docx,.png,.jpg,.jpeg,.webp,application/pdf,image/*" style="width:100%;padding:10px;border:1.5px dashed #EE4D2D;border-radius:10px;font-size:13px;background:#FFF7F5;"/>
               </div>
 
               <div>
