@@ -462,7 +462,7 @@ body.sidebar-collapsed .sidebar-edge-icon-right,
   flex: 1;
   overflow-y: auto;
   padding: var(--gutter);
-  padding-bottom: max(var(--gutter), calc(env(safe-area-inset-bottom, 0px) + 16px));
+  padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 92px);
   padding-left: max(var(--gutter), env(safe-area-inset-left, 0px));
   padding-right: max(var(--gutter), env(safe-area-inset-right, 0px));
   background: var(--bg);
