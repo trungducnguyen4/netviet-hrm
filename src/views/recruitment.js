@@ -1422,19 +1422,19 @@ function openCandidateForm(cand, me, canManageAll, onSaved) {
 function openBulkCvImportModal(me, onCompleted) {
   openModal('Nhập hàng loạt CV & Kiểm thử hiệu năng (Bulk Test)', `
     <div id="bulk-cv-root" style="display:flex;flex-direction:column;gap:14px;">
-      <div style="display:grid;grid-template-columns:1.5fr 1fr;gap:10px;">
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;align-items:end;">
         <div>
           <label class="field-label" style="font-size:12px;">Vị trí ứng tuyển áp dụng</label>
-          <select id="bulk-job-select" class="input" style="width:100%;height:34px;">
+          <select id="bulk-job-select" class="input" style="width:100%;height:36px;">
             <option value="">Đang tải danh sách vị trí...</option>
           </select>
         </div>
         <div>
-          <label class="field-label" style="font-size:12px;">Số luồng chạy song song (Concurrency)</label>
-          <select id="bulk-concurrency" class="input" style="width:100%;height:34px;">
-            <option value="1">1 luồng (Tuần tự — đo chuẩn từng CV)</option>
-            <option value="3" selected>3 luồng song song (Khuyên dùng)</option>
-            <option value="5">5 luồng song song (Stress test)</option>
+          <label class="field-label" style="font-size:12px;">Luồng chạy song song</label>
+          <select id="bulk-concurrency" class="input" style="width:100%;height:36px;">
+            <option value="1">1 luồng (Tuần tự)</option>
+            <option value="3" selected>3 luồng (Khuyên dùng)</option>
+            <option value="5">5 luồng (Stress test)</option>
           </select>
         </div>
       </div>
@@ -1448,13 +1448,13 @@ function openBulkCvImportModal(me, onCompleted) {
       </div>
 
       <div id="bulk-dropzone" style="border:1.5px dashed #CBD5E1;border-radius:10px;padding:18px 16px;text-align:center;background:#F8FAFC;cursor:pointer;transition:border-color 0.15s, background 0.15s;">
-        <input id="bulk-file-input" type="file" multiple accept=".pdf,.doc,.docx,application/pdf" style="display:none;"/>
+        <input id="bulk-file-input" type="file" multiple accept=".pdf,.doc,.docx,.png,.jpg,.jpeg,.webp,application/pdf,image/*" style="display:none;"/>
         <div style="display:inline-flex;align-items:center;justify-content:center;width:36px;height:36px;border-radius:9px;background:#FFFFFF;border:1px solid #E2E8F0;color:#334155;margin-bottom:8px;">${icon('upload', 'sm')}</div>
-        <div style="font-size:13.5px;font-weight:600;color:#0F172A;">Kéo thả nhiều tệp CV vào đây hoặc bấm để chọn (PDF, DOC, DOCX)</div>
-        <div style="font-size:12px;color:#64748B;margin-top:3px;">Hỗ trợ chọn cùng lúc 24+ tệp CV · Tối đa 10 MB / tệp</div>
+        <div style="font-size:13.5px;font-weight:600;color:#0F172A;">Kéo thả nhiều tệp CV vào đây hoặc bấm để chọn (PDF, DOC, DOCX, PNG, JPG)</div>
+        <div style="font-size:12px;color:#64748B;margin-top:3px;">Hỗ trợ chọn cùng lúc 24+ tệp CV (kể cả ảnh chụp CV cho AI Vision đọc) · Tối đa 10 MB / tệp</div>
       </div>
 
-      <div id="bulk-telemetry" style="display:grid;grid-template-columns:repeat(4,1fr);gap:8px;">
+      <div id="bulk-telemetry" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(115px,1fr));gap:8px;">
         <div style="padding:10px 12px;border-radius:8px;border:1px solid #E2E8F0;background:#fff;">
           <div style="font-size:11px;color:#64748B;font-weight:500;">Tiến độ</div>
           <div id="bt-progress-text" style="font-size:16px;font-weight:700;color:#0F172A;font-variant-numeric:tabular-nums;margin-top:2px;">0 / 0</div>
@@ -1564,9 +1564,9 @@ function openBulkCvImportModal(me, onCompleted) {
 
   const addFiles = (fileList) => {
     if (running) return;
-    const valid = Array.from(fileList || []).filter(f => /\.(pdf|doc|docx)$/i.test(f.name));
+    const valid = Array.from(fileList || []).filter(f => /\.(pdf|doc|docx|png|jpg|jpeg|webp)$/i.test(f.name));
     if (!valid.length) {
-      toast('Chỉ hỗ trợ định dạng PDF, DOC hoặc DOCX', 'warning');
+      toast('Chỉ hỗ trợ định dạng PDF, DOC, DOCX, PNG, JPG hoặc WEBP', 'warning');
       return;
     }
     selectedFiles = [...selectedFiles, ...valid];

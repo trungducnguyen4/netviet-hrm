@@ -142,8 +142,11 @@ async function req(method, path, body) {
     return p;
   }
 
-  const opts = { method, headers: headers() };
-  if (body !== undefined) opts.body = JSON.stringify(body);
+  const isFormData = typeof FormData !== 'undefined' && body instanceof FormData;
+  const reqHeaders = headers();
+  if (isFormData) delete reqHeaders['Content-Type'];
+  const opts = { method, headers: reqHeaders };
+  if (body !== undefined) opts.body = isFormData ? body : JSON.stringify(body);
   const res = await fetch(apiUrl(path), opts);
   const text = await res.text().catch(() => '');
   let data = {};
