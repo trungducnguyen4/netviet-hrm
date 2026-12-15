@@ -142,6 +142,7 @@ export async function renderRecruitment(el, me) {
       <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
         <button id="btn-copy-apply-link" class="btn-secondary btn-sm" type="button" style="display:inline-flex;align-items:center;gap:6px;">${icon('link', 'xs')} <span>Copy link ứng tuyển</span></button>
         <a href="#/apply" target="_blank" rel="noopener" class="btn-secondary btn-sm" style="text-decoration:none;display:inline-flex;align-items:center;gap:6px;">${icon('externalLink', 'xs')} <span>Xem trang nộp đơn</span></a>
+        <button id="btn-bulk-cv-test" class="btn-secondary btn-sm" type="button" style="display:inline-flex;align-items:center;gap:6px;">${icon('upload', 'xs')} <span>Nhập hàng loạt CV</span></button>
         <button id="btn-new-cand" class="btn-primary btn-sm" type="button">${icon('plus', 'xs')} <span>Thêm ứng viên</span></button>
       </div>
     </div>
@@ -158,6 +159,13 @@ export async function renderRecruitment(el, me) {
 
   document.getElementById('btn-copy-apply-link')?.addEventListener('click', () => {
     copyText(publicApplyUrl(), 'Đã sao chép link trang ứng tuyển công khai!');
+  });
+
+  document.getElementById('btn-bulk-cv-test')?.addEventListener('click', () => {
+    openBulkCvImportModal(me, () => {
+      allCandidates = [];
+      if (activeTab === 'candidates') loadCandidates(true);
+    });
   });
 
   document.getElementById('btn-new-cand')?.addEventListener('click', () => {
@@ -1408,6 +1416,281 @@ function openCandidateForm(cand, me, canManageAll, onSaved) {
   document.getElementById('cand-modal-form')?.addEventListener('submit', (e) => {
     e.preventDefault();
     submitCandidateModal(false);
+  });
+}
+
+function openBulkCvImportModal(me, onCompleted) {
+  openModal('Nhập hàng loạt CV & Kiểm thử hiệu năng (Bulk Test)', `
+    <div id="bulk-cv-root" style="display:flex;flex-direction:column;gap:14px;">
+      <div style="display:grid;grid-template-columns:1.5fr 1fr;gap:10px;">
+        <div>
+          <label class="field-label" style="font-size:12px;">Vị trí ứng tuyển áp dụng</label>
+          <select id="bulk-job-select" class="input" style="width:100%;height:34px;">
+            <option value="">Đang tải danh sách vị trí...</option>
+          </select>
+        </div>
+        <div>
+          <label class="field-label" style="font-size:12px;">Số luồng chạy song song (Concurrency)</label>
+          <select id="bulk-concurrency" class="input" style="width:100%;height:34px;">
+            <option value="1">1 luồng (Tuần tự — đo chuẩn từng CV)</option>
+            <option value="3" selected>3 luồng song song (Khuyên dùng)</option>
+            <option value="5">5 luồng song song (Stress test)</option>
+          </select>
+        </div>
+      </div>
+
+      <div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap;padding:8px 12px;border-radius:8px;background:#F8FAFC;border:1px solid #E2E8F0;font-size:12.5px;color:#334155;">
+        <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;font-weight:500;">
+          <input type="checkbox" id="bulk-run-ai" checked/>
+          <span>Chấm điểm AI + Sàng lọc tự động ngay khi tải lên</span>
+        </label>
+        <span style="color:#64748B;font-size:11.5px;">(Chế độ Bulk Test mặc định không gửi Gmail thật để tránh spam)</span>
+      </div>
+
+      <div id="bulk-dropzone" style="border:1.5px dashed #CBD5E1;border-radius:10px;padding:18px 16px;text-align:center;background:#F8FAFC;cursor:pointer;transition:border-color 0.15s, background 0.15s;">
+        <input id="bulk-file-input" type="file" multiple accept=".pdf,.doc,.docx,application/pdf" style="display:none;"/>
+        <div style="display:inline-flex;align-items:center;justify-content:center;width:36px;height:36px;border-radius:9px;background:#FFFFFF;border:1px solid #E2E8F0;color:#334155;margin-bottom:8px;">${icon('upload', 'sm')}</div>
+        <div style="font-size:13.5px;font-weight:600;color:#0F172A;">Kéo thả nhiều tệp CV vào đây hoặc bấm để chọn (PDF, DOC, DOCX)</div>
+        <div style="font-size:12px;color:#64748B;margin-top:3px;">Hỗ trợ chọn cùng lúc 24+ tệp CV · Tối đa 10 MB / tệp</div>
+      </div>
+
+      <div id="bulk-telemetry" style="display:grid;grid-template-columns:repeat(4,1fr);gap:8px;">
+        <div style="padding:10px 12px;border-radius:8px;border:1px solid #E2E8F0;background:#fff;">
+          <div style="font-size:11px;color:#64748B;font-weight:500;">Tiến độ</div>
+          <div id="bt-progress-text" style="font-size:16px;font-weight:700;color:#0F172A;font-variant-numeric:tabular-nums;margin-top:2px;">0 / 0</div>
+        </div>
+        <div style="padding:10px 12px;border-radius:8px;border:1px solid #E2E8F0;background:#fff;">
+          <div style="font-size:11px;color:#64748B;font-weight:500;">Tổng thời gian</div>
+          <div id="bt-elapsed" style="font-size:16px;font-weight:700;color:#0F172A;font-variant-numeric:tabular-nums;margin-top:2px;">0.00s</div>
+        </div>
+        <div style="padding:10px 12px;border-radius:8px;border:1px solid #E2E8F0;background:#fff;">
+          <div style="font-size:11px;color:#64748B;font-weight:500;">Tốc độ TB / CV</div>
+          <div id="bt-avg" style="font-size:16px;font-weight:700;color:#0F172A;font-variant-numeric:tabular-nums;margin-top:2px;">—</div>
+        </div>
+        <div style="padding:10px 12px;border-radius:8px;border:1px solid #E2E8F0;background:#fff;">
+          <div style="font-size:11px;color:#64748B;font-weight:500;">Kết quả</div>
+          <div id="bt-counts" style="font-size:14px;font-weight:700;color:#047857;font-variant-numeric:tabular-nums;margin-top:4px;">0 OK · 0 Lỗi</div>
+        </div>
+      </div>
+
+      <div style="height:6px;border-radius:9999px;background:#F1F5F9;overflow:hidden;">
+        <div id="bt-bar" style="height:100%;width:0%;background:#EE4D2D;transition:width 0.18s ease;"></div>
+      </div>
+
+      <div id="bulk-file-table-wrap" style="border:1px solid #E2E8F0;border-radius:8px;max-height:240px;overflow-y:auto;background:#fff;">
+        <table style="width:100%;border-collapse:collapse;font-size:12px;text-align:left;">
+          <thead>
+            <tr style="background:#F8FAFC;color:#64748B;border-bottom:1px solid #E2E8F0;position:sticky;top:0;">
+              <th style="padding:7px 10px;font-weight:600;">Tệp CV</th>
+              <th style="padding:7px 8px;font-weight:600;width:72px;">Size</th>
+              <th style="padding:7px 8px;font-weight:600;width:82px;">Upload</th>
+              <th style="padding:7px 8px;font-weight:600;width:82px;">AI</th>
+              <th style="padding:7px 10px;font-weight:600;width:140px;text-align:right;">Trạng thái</th>
+            </tr>
+          </thead>
+          <tbody id="bulk-file-tbody">
+            <tr><td colspan="5" style="padding:18px;text-align:center;color:#94A3B8;">Chưa chọn tệp CV nào. Hãy kéo thả hoặc bấm vào khung bên trên.</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;padding-top:4px;">
+        <button type="button" id="btn-bulk-clear" class="btn-secondary btn-sm" style="height:32px;">Xóa danh sách</button>
+        <div style="display:flex;align-items:center;gap:8px;">
+          <button type="button" id="btn-bulk-stop" class="btn-secondary btn-sm" style="height:32px;display:none;color:#DC2626;">Dừng</button>
+          <button type="button" id="btn-bulk-close" class="btn-secondary btn-sm" style="height:32px;">Đóng</button>
+          <button type="button" id="btn-bulk-start" class="btn-primary btn-sm" style="height:32px;" disabled>Bắt đầu test (0 CV)</button>
+        </div>
+      </div>
+    </div>
+  `);
+
+  let selectedFiles = [];
+  let running = false;
+  let stopRequested = false;
+  let finishedAny = false;
+
+  const jobSelect = document.getElementById('bulk-job-select');
+  const dropzone = document.getElementById('bulk-dropzone');
+  const fileInput = document.getElementById('bulk-file-input');
+  const tbody = document.getElementById('bulk-file-tbody');
+  const btnStart = document.getElementById('btn-bulk-start');
+  const btnStop = document.getElementById('btn-bulk-stop');
+  const btnClear = document.getElementById('btn-bulk-clear');
+  const btnClose = document.getElementById('btn-bulk-close');
+  const progressText = document.getElementById('bt-progress-text');
+  const elapsedEl = document.getElementById('bt-elapsed');
+  const avgEl = document.getElementById('bt-avg');
+  const countsEl = document.getElementById('bt-counts');
+  const barEl = document.getElementById('bt-bar');
+
+  api.getRecruitmentJobs().then(({ jobs = [] }) => {
+    if (!jobSelect) return;
+    if (!jobs.length) {
+      jobSelect.innerHTML = '<option value="">Mặc định (Chưa có tin tuyển dụng)</option>';
+      return;
+    }
+    jobSelect.innerHTML = jobs.map(j => `<option value="${j.id}">${esc(j.title)} — ${esc(j.department || '')}</option>`).join('');
+  }).catch(() => {
+    if (jobSelect) jobSelect.innerHTML = '<option value="">Mặc định</option>';
+  });
+
+  const fmtKb = (b) => b >= 1024 * 1024 ? `${(b / (1024 * 1024)).toFixed(1)} MB` : `${Math.max(1, Math.round(b / 1024))} KB`;
+
+  const renderFileRows = () => {
+    if (!tbody) return;
+    if (!selectedFiles.length) {
+      tbody.innerHTML = '<tr><td colspan="5" style="padding:18px;text-align:center;color:#94A3B8;">Chưa chọn tệp CV nào. Hãy kéo thả hoặc bấm vào khung bên trên.</td></tr>';
+      if (btnStart) { btnStart.disabled = true; btnStart.textContent = 'Bắt đầu test (0 CV)'; }
+      if (progressText) progressText.textContent = '0 / 0';
+      if (barEl) barEl.style.width = '0%';
+      return;
+    }
+    tbody.innerHTML = selectedFiles.map((f, idx) => `
+      <tr id="bf-row-${idx}" style="border-bottom:1px solid #F1F5F9;">
+        <td style="padding:7px 10px;font-weight:500;color:#0F172A;max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${esc(f.name)}">${esc(f.name)}</td>
+        <td style="padding:7px 8px;color:#64748B;font-variant-numeric:tabular-nums;">${fmtKb(f.size)}</td>
+        <td id="bf-up-${idx}" style="padding:7px 8px;color:#64748B;font-variant-numeric:tabular-nums;">—</td>
+        <td id="bf-ai-${idx}" style="padding:7px 8px;color:#64748B;font-variant-numeric:tabular-nums;">—</td>
+        <td id="bf-st-${idx}" style="padding:7px 10px;text-align:right;color:#64748B;">Chờ xử lý</td>
+      </tr>
+    `).join('');
+    if (btnStart) {
+      btnStart.disabled = running;
+      btnStart.textContent = `Bắt đầu test (${selectedFiles.length} CV)`;
+    }
+    if (progressText) progressText.textContent = `0 / ${selectedFiles.length}`;
+  };
+
+  const addFiles = (fileList) => {
+    if (running) return;
+    const valid = Array.from(fileList || []).filter(f => /\.(pdf|doc|docx)$/i.test(f.name));
+    if (!valid.length) {
+      toast('Chỉ hỗ trợ định dạng PDF, DOC hoặc DOCX', 'warning');
+      return;
+    }
+    selectedFiles = [...selectedFiles, ...valid];
+    renderFileRows();
+  };
+
+  dropzone?.addEventListener('click', () => { if (!running) fileInput?.click(); });
+  fileInput?.addEventListener('change', (e) => { addFiles(e.target.files); fileInput.value = ''; });
+  dropzone?.addEventListener('dragover', (e) => {
+    e.preventDefault();
+    if (!running) { dropzone.style.borderColor = '#EE4D2D'; dropzone.style.background = '#FFF7F5'; }
+  });
+  dropzone?.addEventListener('dragleave', () => {
+    dropzone.style.borderColor = '#CBD5E1'; dropzone.style.background = '#F8FAFC';
+  });
+  dropzone?.addEventListener('drop', (e) => {
+    e.preventDefault();
+    dropzone.style.borderColor = '#CBD5E1'; dropzone.style.background = '#F8FAFC';
+    addFiles(e.dataTransfer?.files);
+  });
+
+  btnClear?.addEventListener('click', () => {
+    if (running) return;
+    selectedFiles = [];
+    renderFileRows();
+  });
+
+  btnStop?.addEventListener('click', () => {
+    stopRequested = true;
+    btnStop.disabled = true;
+    btnStop.textContent = 'Đang dừng...';
+  });
+
+  btnClose?.addEventListener('click', () => {
+    stopRequested = true;
+    closeModal();
+    if (finishedAny) onCompleted?.();
+  });
+
+  btnStart?.addEventListener('click', async () => {
+    if (running || !selectedFiles.length) return;
+    running = true;
+    stopRequested = false;
+    finishedAny = true;
+    btnStart.disabled = true;
+    btnClear.disabled = true;
+    btnStop.style.display = 'inline-flex';
+    btnStop.disabled = false;
+    btnStop.textContent = 'Dừng';
+
+    const concurrency = Math.max(1, Math.min(5, parseInt(document.getElementById('bulk-concurrency')?.value || '3', 10) || 3));
+    const runAi = document.getElementById('bulk-run-ai')?.checked ? '1' : '0';
+    const jobId = jobSelect?.value || '';
+    const total = selectedFiles.length;
+    let done = 0;
+    let okCount = 0;
+    let errCount = 0;
+    let sumTotalMs = 0;
+    let nextIdx = 0;
+    const tStart = performance.now();
+
+    const timer = setInterval(() => {
+      if (elapsedEl) elapsedEl.textContent = `${((performance.now() - tStart) / 1000).toFixed(2)}s`;
+    }, 100);
+
+    const updateTelemetry = () => {
+      if (progressText) progressText.textContent = `${done} / ${total}`;
+      if (barEl) barEl.style.width = `${Math.round((done / total) * 100)}%`;
+      if (avgEl) avgEl.textContent = done > 0 ? `${Math.round(sumTotalMs / done)} ms` : '—';
+      if (countsEl) {
+        countsEl.innerHTML = `<span style="color:#047857;">${okCount} OK</span> · <span style="color:${errCount ? '#DC2626' : '#64748B'};">${errCount} Lỗi</span>`;
+      }
+    };
+
+    const worker = async () => {
+      while (!stopRequested) {
+        const idx = nextIdx++;
+        if (idx >= total) break;
+        const file = selectedFiles[idx];
+        const stCell = document.getElementById(`bf-st-${idx}`);
+        const upCell = document.getElementById(`bf-up-${idx}`);
+        const aiCell = document.getElementById(`bf-ai-${idx}`);
+        if (stCell) stCell.innerHTML = '<span style="color:#2563EB;font-weight:600;">Đang xử lý...</span>';
+
+        const fd = new FormData();
+        fd.append('cv_file', file);
+        if (jobId) fd.append('job_opening_id', jobId);
+        fd.append('run_ai_score', runAi);
+        fd.append('source', 'Bulk CV Perf Test');
+
+        const tItem = performance.now();
+        try {
+          const res = await api.bulkUploadCandidateCv(fd);
+          const itemMs = Math.round(performance.now() - tItem);
+          sumTotalMs += itemMs;
+          okCount += 1;
+          if (upCell) upCell.textContent = `${res.upload_ms ?? itemMs} ms`;
+          if (aiCell) aiCell.textContent = runAi === '1' ? `${res.ai_ms ?? 0} ms` : 'Tắt';
+          const aiScore = res.ai_result?.ai_fit_score;
+          const aiBadge = aiScore !== undefined && aiScore !== null
+            ? `<span style="color:#047857;font-weight:600;">✓ ${aiScore}/100</span>`
+            : `<span style="color:#047857;font-weight:600;">✓ ${esc(res.application_code || 'OK')}</span>`;
+          if (stCell) stCell.innerHTML = aiBadge;
+        } catch (err) {
+          sumTotalMs += Math.round(performance.now() - tItem);
+          errCount += 1;
+          if (stCell) stCell.innerHTML = `<span style="color:#DC2626;font-weight:600;" title="${esc(err?.message || 'Lỗi')}">✕ Lỗi</span>`;
+        } finally {
+          done += 1;
+          updateTelemetry();
+        }
+      }
+    };
+
+    await Promise.all(Array.from({ length: Math.min(concurrency, total) }, () => worker()));
+    clearInterval(timer);
+    if (elapsedEl) elapsedEl.textContent = `${((performance.now() - tStart) / 1000).toFixed(2)}s`;
+    running = false;
+    btnStop.style.display = 'none';
+    btnClear.disabled = false;
+    btnStart.disabled = false;
+    btnStart.textContent = `Chạy lại (${total} CV)`;
+    btnClose.textContent = 'Đóng & Xem bảng ứng viên';
+    toast(`Hoàn tất Bulk Test: ${okCount}/${total} CV thành công trong ${((performance.now() - tStart) / 1000).toFixed(2)}s`, errCount ? 'warning' : 'success');
   });
 }
 

@@ -762,6 +762,133 @@ export async function handleRecruitmentRoutes(request, env, me, path, url, { bro
     });
   }
 
+  // ── CANDIDATE BULK CV UPLOAD (Performance Test & Batch Import) ───────────
+  if (path === '/api/candidates/bulk-upload-cv' && request.method === 'POST') {
+    const t0 = Date.now();
+    const form = await request.formData().catch(() => null);
+    if (!form) return json({ error: 'Yêu cầu multipart/form-data chứa cv_file' }, 400);
+
+    const file = form.get('cv_file') || form.get('file');
+    if (!file || typeof file.arrayBuffer !== 'function') {
+      return json({ error: 'Thiếu tệp CV (cv_file)' }, 400);
+    }
+
+    const fileName = String(file.name || 'CV-ung-vien.pdf').trim();
+    const ext = fileName.toLowerCase().split('.').pop();
+    const contentType = String(file.type || (ext === 'pdf' ? 'application/pdf' : 'application/octet-stream')).toLowerCase();
+    if (!['pdf', 'doc', 'docx'].includes(ext)) {
+      return json({ error: `Định dạng .${ext} không được hỗ trợ (chỉ nhận PDF, DOC, DOCX)` }, 400);
+    }
+    if (!Number.isFinite(file.size) || file.size < 1 || file.size > 10 * 1024 * 1024) {
+      return json({ error: 'Dung lượng tệp CV phải từ 1 byte đến 10 MB' }, 400);
+    }
+
+    const jobId = parseInt(form.get('job_opening_id') || '0', 10) || null;
+    let jobOpening = null;
+    if (jobId) {
+      jobOpening = await env.DB.prepare('SELECT * FROM job_openings WHERE id = ?').bind(jobId).first().catch(() => null);
+    }
+
+    const derivedName = String(form.get('name') || '')
+      .trim() || fileName.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').replace(/\b(cv|resume)\b/gi, '').replace(/\s+/g, ' ').trim() || 'Ứng viên Bulk Import';
+    const rawEmail = String(form.get('email') || '').trim().toLowerCase();
+    const rawPhone = String(form.get('phone') || '').trim();
+    const dept = fullAccess
+      ? String(form.get('department') || jobOpening?.department || 'Phòng Marketing').trim()
+      : (me.department || '');
+    const position = String(form.get('position') || jobOpening?.title || 'Chưa rõ vị trí').trim();
+    const runAi = String(form.get('run_ai_score') ?? '1') !== '0';
+    const today = new Date().toISOString().slice(0, 10);
+
+    const r = await env.DB.prepare(`
+      INSERT INTO candidates (
+        user_id, name, position, department, apply_date, source, stage,
+        notes, email, phone, expected_salary, experience_years, job_opening_id, email_status
+      ) VALUES (?, ?, ?, ?, ?, ?, 'received', ?, ?, ?, ?, ?, ?, 'skipped')
+    `).bind(
+      env.USER_ID || me.id,
+      derivedName,
+      position,
+      dept,
+      today,
+      String(form.get('source') || 'Bulk CV Import').trim(),
+      String(form.get('notes') || '').trim(),
+      rawEmail,
+      rawPhone,
+      String(form.get('expected_salary') || '').trim(),
+      String(form.get('experience_years') || '').trim(),
+      jobOpening?.id || null
+    ).run();
+
+    const candidateId = r.meta.last_row_id;
+    const appCode = generateApplicationCode(candidateId);
+
+    const bytes = await file.arrayBuffer();
+    const u8 = new Uint8Array(bytes);
+    let storageKey = '';
+    if (env.HR_DOCUMENTS) {
+      storageKey = `candidates/${candidateId}/cv-${crypto.randomUUID()}`;
+      await env.HR_DOCUMENTS.put(storageKey, bytes, {
+        httpMetadata: { contentType, cacheControl: 'private, no-store' },
+        customMetadata: { candidate_id: String(candidateId), uploaded_by: String(me.id) },
+      });
+    } else {
+      let bin = '';
+      const CHUNK = 0x8000;
+      for (let i = 0; i < u8.length; i += CHUNK) {
+        bin += String.fromCharCode(...u8.subarray(i, i + CHUNK));
+      }
+      storageKey = `d1:candidate_cv:${candidateId}`;
+      await env.DB.prepare(`
+        INSERT OR REPLACE INTO candidate_cv_files (candidate_id, filename, content_type, byte_size, base64_data, created_at)
+        VALUES (?, ?, ?, ?, ?, datetime('now','localtime'))
+      `).bind(candidateId, fileName, contentType, u8.byteLength, btoa(bin)).run();
+    }
+
+    await env.DB.prepare(`
+      UPDATE candidates
+      SET application_code = ?, email_normalized = ?, phone_normalized = ?,
+          cv_storage_key = ?, cv_original_filename = ?, cv_content_type = ?, cv_byte_size = ?
+      WHERE id = ?
+    `).bind(
+      appCode,
+      normalizeEmail(rawEmail),
+      normalizePhone(rawPhone),
+      storageKey,
+      fileName,
+      contentType,
+      u8.byteLength,
+      candidateId
+    ).run();
+
+    const uploadMs = Date.now() - t0;
+    let aiMs = 0;
+    let aiResult = null;
+    if (runAi) {
+      const tAi = Date.now();
+      const saved = await env.DB.prepare('SELECT * FROM candidates WHERE id = ?').bind(candidateId).first();
+      aiResult = await scoreCandidateWithGemini(env, saved, jobOpening, fetchImpl).catch(err => ({
+        ok: false,
+        ai_score_status: 'error',
+        error: String(err?.message || err),
+      }));
+      aiMs = Date.now() - tAi;
+    }
+
+    return json({
+      ok: true,
+      id: candidateId,
+      application_code: appCode,
+      name: derivedName,
+      filename: fileName,
+      byte_size: u8.byteLength,
+      upload_ms: uploadMs,
+      ai_ms: aiMs,
+      total_ms: Date.now() - t0,
+      ai_result: aiResult,
+    }, 201);
+  }
+
   // ── CANDIDATE CREATE (Manual by HR / Manager) ────────────────────────────
   if (path === '/api/candidates' && request.method === 'POST') {
     const b = await request.json();
