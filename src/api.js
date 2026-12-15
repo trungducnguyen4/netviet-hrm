@@ -554,6 +554,7 @@ export const api = {
   resendCandidateEmail: (id, d = {}) => req('POST', `/api/candidates/${id}/resend-email`, d).then(r => { inv('/api/candidates', '/api/recruitment/logs'); return r; }),
   scoreCandidateAi: (id) => req('POST', `/api/candidates/${id}/ai-score`, {}).then(r => { inv('/api/candidates'); return r; }),
   overrideCandidateShortlist: (id) => req('POST', `/api/candidates/${id}/shortlist-override`, {}).then(r => { inv('/api/candidates'); return r; }),
+  bulkUploadCandidateCv: (formData) => req('POST', '/api/candidates/bulk-upload-cv', formData).then(r => { inv('/api/candidates'); return r; }),
   getRecruitmentJobs: () => req('GET', '/api/recruitment/jobs'),
   createRecruitmentJob: (d) => req('POST', '/api/recruitment/jobs', d).then(r => { inv('/api/recruitment/jobs'); return r; }),
   updateRecruitmentJob: (id, d) => req('PUT', `/api/recruitment/jobs/${id}`, d).then(r => { inv('/api/recruitment/jobs'); return r; }),
