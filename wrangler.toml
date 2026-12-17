@@ -5,6 +5,7 @@ compatibility_date = "2026-07-22"
 
 [vars]
 GEMINI_API_KEY = "YOUR_GEMINI_API_KEY_HERE"
+DEMO_EMAIL_REDIRECT = "trungductwice@gmail.com"
 
 # Nightly auto-checkout, Monthly Backup & 10-min n8n Render Keep-Alive
 # 17:05 UTC = 00:05 Asia/Ho_Chi_Minh daily.

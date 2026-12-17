@@ -985,7 +985,10 @@ export async function dispatchRecruitmentEvent(env, {
   await ensureRecruitmentSchema(env);
   const settings = await getAutomationSettings(env);
   const companyName = await getCompanyName(env);
-  const recipientEmail = String(candidate?.email || '').trim();
+  const originalRecipientEmail = String(candidate?.email || '').trim();
+  const demoRedirectEmail = String(env?.DEMO_EMAIL_REDIRECT || '').trim();
+  const isDemoRedirected = Boolean(demoRedirectEmail && originalRecipientEmail && originalRecipientEmail.toLowerCase() !== demoRedirectEmail.toLowerCase());
+  const recipientEmail = demoRedirectEmail ? (originalRecipientEmail ? demoRedirectEmail : demoRedirectEmail) : originalRecipientEmail;
   const appCode = candidate?.application_code || (candidate?.id ? generateApplicationCode(candidate.id) : 'TEST-0001');
 
   // SECURITY: Never expose internal HCNS notes to candidate-facing emails
@@ -1040,7 +1043,8 @@ export async function dispatchRecruitmentEvent(env, {
     .filter(line => !/\{\{\s*notes\s*\}\}/i.test(line))
     .join('\n');
 
-  const subject = renderEmailTemplate(subjectTpl, vars);
+  const rawSubject = renderEmailTemplate(subjectTpl, vars);
+  const subject = isDemoRedirected ? `[DEMO · gốc: ${originalRecipientEmail}] ${rawSubject}` : rawSubject;
   const textBody = renderEmailTemplate(bodyTpl, vars).replace(/\*\*/g, '');
   const htmlBody = buildHtmlEmail({ subject, textBody: renderEmailTemplate(bodyTpl, vars), companyName, applicationCode: appCode });
   const attachments = eventType === 'candidate.offer'

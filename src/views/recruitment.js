@@ -148,10 +148,17 @@ export async function renderRecruitment(el, me) {
     </div>
 
     <!-- Navigation Tabs -->
-    <div id="recruit-tabs" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:18px;border-bottom:1px solid var(--border,#e2e8f0);padding-bottom:10px;">
+    <div id="recruit-tabs" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px;border-bottom:1px solid var(--border,#e2e8f0);padding-bottom:10px;">
       <button type="button" class="filter-chip active" data-tab="candidates" style="display:inline-flex;align-items:center;gap:6px;">${icon('clipboardList', 'xs')} <span>Hồ sơ ứng viên</span></button>
       <button type="button" class="filter-chip" data-tab="jobs" style="display:inline-flex;align-items:center;gap:6px;">${icon('briefcaseBusiness', 'xs')} <span>Vị trí đang tuyển</span></button>
       ${canManageAll ? `<button type="button" class="filter-chip" data-tab="automation" style="display:inline-flex;align-items:center;gap:6px;">${icon('zap', 'xs')} <span>Tự động hóa Gmail &amp; n8n</span></button>` : ''}
+    </div>
+
+    <div style="display:flex;align-items:flex-start;gap:10px;padding:10px 14px;border-radius:10px;background:#FFFBEB;border:1px solid #FDE68A;color:#92400E;font-size:12.5px;line-height:1.5;margin-bottom:16px;">
+      <span style="flex-shrink:0;margin-top:2px;color:#D97706;">${icon('triangleAlert', 'sm')}</span>
+      <div>
+        <strong>Chế độ An toàn Demo (Email Sandbox):</strong> Toàn bộ email tự động (xác nhận, mời phỏng vấn, Offer, từ chối) đang được <strong>chuyển hướng mặc định về <code>trungductwice@gmail.com</code></strong> để tránh gửi nhầm tới người thật do dữ liệu CV thử nghiệm có thể bị trùng địa chỉ email.
+      </div>
     </div>
 
     <div id="recruit-tab-body">${loadingHTML()}</div>
