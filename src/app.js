@@ -29,7 +29,7 @@ async function getView(name) {
     else if (name === 'payroll')     _viewModules[name] = await import('./views/payroll.js?v=20260916-excel-payroll-v5');
     else if (name === 'leave')       _viewModules[name] = await import('./views/leave.js?v=20261211-escalation-sync-v1');
     else if (name === 'campaigns')   _viewModules[name] = await import('./views/campaigns.js?v=20260811-hr-access-v1');
-    else if (name === 'evaluation')  _viewModules[name] = await import('./views/evaluation.js?v=20260903-fix-v1');
+    else if (name === 'evaluation')  _viewModules[name] = await import('./views/evaluation.js?v=20261217-auto-eval-v1');
     else if (name === 'kpis')        _viewModules[name] = await import('./views/kpis.js?v=20260730-manual-kpi');
     else if (name === 'notifications') _viewModules[name] = await import('./views/notifications.js?v=20260826-notification-tabs-count-v15');
     else if (name === 'assets')      _viewModules[name] = await import('./views/assets.js?v=20260903-fix-v1');
