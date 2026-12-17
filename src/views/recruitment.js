@@ -1694,54 +1694,170 @@ function openBulkCvImportModal(me, onCompleted) {
   });
 }
 
+function buildAiMatchingRadarSVG(overallScore, axisItems) {
+  const size = 300;
+  const cx = 150;
+  const cy = 150;
+  const maxR = 86;
+  const rings = [25, 50, 75, 100];
+  const n = axisItems.length;
+
+  const pt = (idx, pct, extraR = 0) => {
+    const angle = (-Math.PI / 2) + (idx * 2 * Math.PI) / n;
+    const r = (maxR * Math.max(8, Math.min(100, pct))) / 100 + extraR;
+    return [cx + r * Math.cos(angle), cy + r * Math.sin(angle)];
+  };
+
+  const polyPoints = axisItems.map((it, i) => pt(i, it.score).map(v => v.toFixed(1)).join(',')).join(' ');
+  const ringCircles = rings.map((pct, idx) => {
+    const r = (maxR * pct) / 100;
+    const fills = ['#3B82F6', '#60A5FA', '#93C5FD', '#DBEAFE'];
+    return `<circle cx="${cx}" cy="${cy}" r="${r.toFixed(1)}" fill="${fills[3 - idx]}" fill-opacity="${idx === 3 ? '0.32' : '0.26'}" stroke="#FFFFFF" stroke-opacity="0.75" stroke-width="1"/>`;
+  }).join('');
+
+  const spokesAndLabels = axisItems.map((it, i) => {
+    const [xEnd, yEnd] = pt(i, 100);
+    const [xDot, yDot] = pt(i, 100, 9);
+    const [xLbl, yLbl] = pt(i, 100, 29);
+    const matched = it.score >= 60;
+    const anchor = Math.abs(xLbl - cx) < 12 ? 'middle' : (xLbl > cx ? 'start' : 'end');
+    const dy = yLbl < cy - 70 ? '-2' : (yLbl > cy + 70 ? '10' : '4');
+    return `
+      <line x1="${cx}" y1="${cy}" x2="${xEnd.toFixed(1)}" y2="${yEnd.toFixed(1)}" stroke="#FFFFFF" stroke-opacity="0.85" stroke-width="1"/>
+      <circle cx="${xDot.toFixed(1)}" cy="${yDot.toFixed(1)}" r="3.2" fill="${matched ? '#0EA5E9' : '#E11D48'}"/>
+      <text x="${xLbl.toFixed(1)}" y="${yLbl.toFixed(1)}" dy="${dy}" text-anchor="${anchor}" font-size="10.5" font-weight="600" fill="#1E293B">${esc(it.label)}</text>
+    `;
+  }).join('');
+
+  return `
+    <svg viewBox="0 0 ${size} ${size}" style="width:100%;max-width:300px;height:auto;display:block;margin:0 auto;overflow:visible;" role="img" aria-label="Biểu đồ Radar mức độ tương thích ${overallScore}%">
+      <defs>
+        <radialGradient id="aiRadarCenter" cx="50%" cy="50%" r="50%">
+          <stop offset="0%" stop-color="#38BDF8"/>
+          <stop offset="100%" stop-color="#0284C7"/>
+        </radialGradient>
+        <linearGradient id="aiRadarPoly" x1="0%" y1="0%" x2="100%" y2="100%">
+          <stop offset="0%" stop-color="#2DD4BF" stop-opacity="0.72"/>
+          <stop offset="100%" stop-color="#38BDF8" stop-opacity="0.58"/>
+        </linearGradient>
+      </defs>
+      ${ringCircles}
+      <polygon points="${polyPoints}" fill="url(#aiRadarPoly)" stroke="#0D9488" stroke-width="1.8" stroke-linejoin="round"/>
+      ${spokesAndLabels}
+      <circle cx="${cx}" cy="${cy}" r="24" fill="url(#aiRadarCenter)" stroke="#E0F2FE" stroke-width="3"/>
+      <text x="${cx}" y="${cy + 5}" text-anchor="middle" font-size="14" font-weight="800" fill="#FFFFFF" style="font-variant-numeric:tabular-nums;">${overallScore}%</text>
+    </svg>
+  `;
+}
+
 function openAiEvaluationModal(cand, onRescored) {
   const score = Number(cand.ai_fit_score ?? 0);
-  const scoreColor = score >= 80 ? '#047857' : score >= 60 ? '#B45309' : '#DC2626';
-  const scoreBg = score >= 80 ? '#ECFDF5' : score >= 60 ? '#FEF3C7' : '#FEF2F2';
   const skills = String(cand.ai_skills || '').split(',').map(s => s.trim()).filter(Boolean);
   const overBudget = Number(cand.salary_over_budget) === 1;
   const cvHref = cand.cv_storage_key ? `/api/candidates/${cand.id}/cv` : (cand.cv_url || '');
+  const cvDisplayName = cand.cv_original_filename || (cand.cv_url ? 'Link CV đính kèm' : 'Chưa đính kèm tệp CV');
 
-  openModal(`Chi tiết đánh giá AI — ${cand.name}`, `
+  let parsedCriteria = null;
+  if (cand.ai_criteria_json) {
+    try { parsedCriteria = JSON.parse(cand.ai_criteria_json); } catch (_) {}
+  }
+  const s = parsedCriteria?.scores || {};
+  const handsOn = cand.hands_on_months !== null && cand.hands_on_months !== undefined && cand.hands_on_months !== '' ? Number(cand.hands_on_months) : null;
+  const eduMap = { student: 'Đang là sinh viên', fresh_grad: 'Mới tốt nghiệp', graduated: 'Đã tốt nghiệp ĐH/CĐ', unknown: 'Chưa khai báo rõ' };
+  const eduLabel = eduMap[String(cand.education_status || 'unknown').toLowerCase()] || 'Chưa khai báo rõ';
+
+  const axisItems = [
+    { key: 'location', label: 'Địa điểm', score: Number(s.location ?? 85) },
+    { key: 'salary', label: 'Mức lương', score: Number(s.salary ?? (overBudget ? 35 : 90)) },
+    { key: 'industry', label: 'Ngành nghề', score: Number(s.industry ?? score) },
+    { key: 'job_title', label: 'Chức danh', score: Number(s.job_title ?? score) },
+    { key: 'experience_years', label: 'Số năm KN', score: Number(s.experience_years ?? (handsOn !== null ? Math.min(100, handsOn * 6) : Math.max(25, score - 10))) },
+    { key: 'relevant_experience', label: 'KN liên quan', score: Number(s.relevant_experience ?? (cand.has_relevant_experience === 0 ? 25 : score)) },
+    { key: 'education', label: 'Học vấn', score: Number(s.education ?? (cand.education_status === 'student' ? 45 : 80)) },
+    { key: 'skills', label: 'Kỹ năng', score: Number(s.skills ?? score) },
+  ];
+
+  const missingSkills = Array.isArray(parsedCriteria?.missing_skills) ? parsedCriteria.missing_skills : [];
+  const locationLabel = parsedCriteria?.location_label || 'TP. Hồ Chí Minh';
+
+  const checkRow = (matched, text) => `
+    <div style="display:flex;align-items:flex-start;gap:8px;font-size:12.5px;color:${matched ? '#0F172A' : '#64748B'};line-height:1.45;">
+      <span style="width:16px;height:16px;border-radius:9999px;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;margin-top:1px;background:${matched ? '#1E3A8A' : '#E2E8F0'};color:${matched ? '#FFFFFF' : '#94A3B8'};font-size:10px;font-weight:700;">${matched ? '✓' : ''}</span>
+      <span>${text}</span>
+    </div>
+  `;
+
+  openModal(`Đánh giá mức độ tương thích AI — ${cand.name}`, `
     <div style="display:flex;flex-direction:column;gap:14px;">
-      <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 16px;border-radius:12px;background:${scoreBg};border:1px solid ${scoreColor}33;flex-wrap:wrap;">
-        <div>
-          <div style="font-size:12px;font-weight:700;color:${scoreColor};text-transform:uppercase;letter-spacing:0.04em;">Điểm phù hợp (AI Fit Score)</div>
-          <div style="font-size:26px;font-weight:800;color:${scoreColor};line-height:1.2;margin-top:2px;font-variant-numeric:tabular-nums;">${score}/100 <span style="font-size:14px;font-weight:700;">· ${esc(cand.ai_recommendation || 'Đang đánh giá')}</span></div>
-          ${cand.ai_scored_at ? `<div style="font-size:11.5px;color:#64748B;margin-top:4px;">Cập nhật lúc: ${esc(cand.ai_scored_at)}</div>` : ''}
-        </div>
-        <button type="button" id="btn-modal-rescore-ai" class="btn-secondary btn-sm" style="display:inline-flex;align-items:center;gap:5px;">✨ Chấm lại AI</button>
-      </div>
-
-      <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;font-size:13px;">
-        <div style="padding:10px 12px;border-radius:10px;background:#F8FAFC;border:1px solid #E2E8F0;">
-          <div style="font-size:11.5px;color:#64748B;font-weight:600;">Vị trí ứng tuyển</div>
-          <div style="font-weight:700;color:#0F172A;margin-top:2px;">${esc(cand.position || '—')}</div>
-          <div style="font-size:12px;color:#64748B;">${esc(cand.department || '—')} · ${esc(cand.experience_years || 'Chưa rõ KN')}</div>
-        </div>
-        <div style="padding:10px 12px;border-radius:10px;background:#F8FAFC;border:1px solid #E2E8F0;">
-          <div style="font-size:11.5px;color:#64748B;font-weight:600;">Ngân sách &amp; Lương kỳ vọng</div>
-          <div style="font-weight:700;color:${overBudget ? '#B45309' : '#047857'};margin-top:2px;">${overBudget ? 'Vượt trần ngân sách (Cần BGĐ duyệt)' : 'Trong ngân sách cho phép'}</div>
-          <div style="font-size:12px;color:#475569;">Kỳ vọng: <strong>${esc(cand.expected_salary || 'Thỏa thuận')}</strong></div>
-        </div>
-      </div>
-
-      <div style="padding:12px 14px;border-radius:10px;background:#FFFFFF;border:1px solid #E2E8F0;">
-        <div style="font-size:12px;font-weight:700;color:#334155;text-transform:uppercase;margin-bottom:6px;">Nhận xét chi tiết từ AI</div>
-        <div style="font-size:13.5px;line-height:1.65;color:#1E293B;white-space:pre-line;">${esc(cand.ai_summary || 'Chưa có tóm tắt chi tiết.')}</div>
-      </div>
-
-      ${skills.length ? `
-        <div>
-          <div style="font-size:12px;font-weight:700;color:#334155;text-transform:uppercase;margin-bottom:6px;">Kỹ năng nổi bật bóc tách</div>
-          <div style="display:flex;flex-wrap:wrap;gap:6px;">
-            ${skills.map(sk => `<span style="padding:3px 10px;border-radius:999px;background:#EFF6FF;color:#1D4ED8;border:1px solid #BFDBFE;font-size:12px;font-weight:600;">${esc(sk)}</span>`).join('')}
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(270px,1fr));gap:16px;align-items:start;">
+        <!-- Left: CareerViet-style AI Matching Radar Card -->
+        <div style="padding:16px;border-radius:12px;background:linear-gradient(180deg,#F0F9FF 0%,#FFFFFF 65%);border:1px solid #E2E8F0;display:flex;flex-direction:column;align-items:center;gap:10px;">
+          <div style="display:inline-flex;align-items:center;gap:6px;font-size:12.5px;font-weight:800;color:#1E3A8A;letter-spacing:0.04em;text-transform:uppercase;">
+            ${icon('sparkles', 'xs')} <span>Đánh giá mức độ tương thích</span>
           </div>
+          ${buildAiMatchingRadarSVG(score, axisItems)}
+          <div style="font-size:12px;font-weight:600;color:#334155;text-align:center;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${esc(cvDisplayName)}">
+            ${esc(cvDisplayName)}
+          </div>
+          <div style="font-size:11.5px;color:#64748B;">
+            Kết luận: <strong style="color:${score >= 75 ? '#047857' : score >= 50 ? '#B45309' : '#DC2626'};">${esc(cand.ai_recommendation || 'Đang đánh giá')}</strong>
+            ${cand.ai_scored_at ? ` · ${esc(cand.ai_scored_at)}` : ''}
+          </div>
+          <button type="button" id="btn-modal-rescore-ai" class="btn-primary btn-sm" style="width:100%;justify-content:center;height:36px;background:linear-gradient(90deg,#1E3A8A,#2563EB);border:none;font-weight:700;letter-spacing:0.02em;">
+            ${icon('sparkles', 'xs')} <span>CHẤM LẠI ĐÁNH GIÁ TƯƠNG THÍCH</span>
+          </button>
         </div>
-      ` : ''}
+
+        <!-- Right: Criteria Checklist -->
+        <div style="display:flex;flex-direction:column;gap:12px;max-height:420px;overflow-y:auto;padding-right:4px;">
+          <div style="display:flex;align-items:center;gap:6px;font-size:12.5px;font-weight:800;color:#1E3A8A;letter-spacing:0.04em;text-transform:uppercase;padding-bottom:6px;border-bottom:1px solid #E2E8F0;">
+            ${icon('sparkles', 'xs')} <span>Tiêu chí đánh giá</span>
+          </div>
+
+          <div style="display:flex;flex-direction:column;gap:6px;">
+            <div style="font-size:11px;font-weight:700;color:#475569;text-transform:uppercase;letter-spacing:0.04em;">Tổng quan</div>
+            ${checkRow(axisItems[0].score >= 60, `Địa điểm làm việc: <strong>${esc(locationLabel)}</strong>`)}
+            ${checkRow(!overBudget && axisItems[1].score >= 60, `Mức lương: <strong>${overBudget ? 'Vượt trần ngân sách' : 'Trong ngân sách'}</strong>${cand.expected_salary ? ` (${esc(cand.expected_salary)})` : ''}`)}
+            ${checkRow(axisItems[2].score >= 60, `Ngành nghề / Phòng ban: <strong>${esc(cand.department || '—')}</strong>`)}
+            ${checkRow(axisItems[3].score >= 60, `Chức danh: <strong>${esc(cand.position || '—')}</strong>`)}
+          </div>
+
+          <div style="display:flex;flex-direction:column;gap:6px;padding-top:8px;border-top:1px solid #F1F5F9;">
+            <div style="font-size:11px;font-weight:700;color:#475569;text-transform:uppercase;letter-spacing:0.04em;">Kinh nghiệm</div>
+            ${checkRow(axisItems[4].score >= 60, `Số năm kinh nghiệm: <strong>${esc(cand.experience_years || (handsOn !== null ? `${handsOn} tháng thực chiến` : 'Chưa rõ'))}</strong>`)}
+            ${checkRow(axisItems[5].score >= 60, `Kinh nghiệm thực chiến đúng vị trí: <strong>${cand.has_relevant_experience === 1 ? 'Đáp ứng' : cand.has_relevant_experience === 0 ? 'Chưa có' : `${axisItems[5].score}%`}</strong>`)}
+          </div>
+
+          <div style="display:flex;flex-direction:column;gap:6px;padding-top:8px;border-top:1px solid #F1F5F9;">
+            <div style="font-size:11px;font-weight:700;color:#475569;text-transform:uppercase;letter-spacing:0.04em;">Bằng cấp</div>
+            ${checkRow(axisItems[6].score >= 60, `Trình độ học vấn: <strong>${esc(eduLabel)}</strong>`)}
+          </div>
+
+          ${skills.length ? `
+            <div style="display:flex;flex-direction:column;gap:6px;padding-top:8px;border-top:1px solid #F1F5F9;">
+              <div style="font-size:11px;font-weight:700;color:#047857;text-transform:uppercase;letter-spacing:0.04em;">Kỹ năng đáp ứng (${skills.length})</div>
+              <div style="display:flex;flex-wrap:wrap;gap:5px;">
+                ${skills.map(sk => `<span class="rc-badge rc-badge-success">${esc(sk)}</span>`).join('')}
+              </div>
+            </div>
+          ` : ''}
+
+          ${missingSkills.length ? `
+            <div style="display:flex;flex-direction:column;gap:5px;padding-top:8px;border-top:1px solid #F1F5F9;">
+              <div style="font-size:11px;font-weight:700;color:#475569;text-transform:uppercase;letter-spacing:0.04em;">Kỹ năng còn thiếu (${missingSkills.length})</div>
+              ${missingSkills.map(sk => checkRow(false, esc(sk))).join('')}
+            </div>
+          ` : ''}
+        </div>
+      </div>
+
+      <div style="padding:11px 14px;border-radius:10px;background:#F8FAFC;border:1px solid #E2E8F0;">
+        <div style="font-size:11.5px;font-weight:700;color:#334155;text-transform:uppercase;margin-bottom:4px;">Nhận xét chi tiết từ AI</div>
+        <div style="font-size:13px;line-height:1.6;color:#1E293B;white-space:pre-line;">${esc(cand.ai_summary || 'Chưa có tóm tắt chi tiết.')}</div>
+      </div>
 
       ${cand.alt_position_suggested ? `
-        <div style="padding:10px 12px;border-radius:10px;background:#F5F3FF;border:1px solid #DDD6FE;font-size:13px;color:#5B21B6;">
+        <div style="padding:9px 12px;border-radius:8px;background:#F5F3FF;border:1px solid #DDD6FE;font-size:12.5px;color:#5B21B6;">
           <strong>Vị trí gợi ý phù hợp hơn:</strong> ${esc(cand.alt_position_suggested)}
         </div>
       ` : ''}
@@ -1761,7 +1877,7 @@ function openAiEvaluationModal(cand, onRescored) {
   document.getElementById('btn-modal-rescore-ai')?.addEventListener('click', async (e) => {
     const btn = e.currentTarget;
     btn.disabled = true;
-    btn.textContent = 'Đang chấm lại...';
+    btn.textContent = 'Đang chấm lại AI...';
     try {
       const res = await api.scoreCandidateAi(cand.id);
       if (res.ok) {
@@ -1771,12 +1887,12 @@ function openAiEvaluationModal(cand, onRescored) {
       } else {
         toast(`Lỗi chấm lại: ${res.ai_score_error || res.error}`, 'error');
         btn.disabled = false;
-        btn.textContent = '✨ Chấm lại AI';
+        btn.innerHTML = `${icon('sparkles', 'xs')} <span>CHẤM LẠI ĐÁNH GIÁ TƯƠNG THÍCH</span>`;
       }
     } catch (err) {
       toast(err.message || 'Lỗi chấm lại AI', 'error');
       btn.disabled = false;
-      btn.textContent = '✨ Chấm lại AI';
+      btn.innerHTML = `${icon('sparkles', 'xs')} <span>CHẤM LẠI ĐÁNH GIÁ TƯƠNG THÍCH</span>`;
     }
   });
 }
