@@ -22,6 +22,12 @@ import {
   todayStr,
   isBgd,
 } from '../services/evaluations.service.js';
+import {
+  ensureEvaluationAutoSchema,
+  computeEmployeeAutoEvaluation,
+  runBatchAutoEvaluation,
+} from '../services/evaluation-auto-score.service.js';
+import { deptNormKey } from '../services/departments.service.js';
 
 export async function handleEvaluationRoutes(request, env, me, path, url, options = {}) {
   const {
@@ -195,6 +201,125 @@ export async function handleEvaluationRoutes(request, env, me, path, url, option
         .bind(status, me.id, me.full_name, String(b.note || '').trim(), planId).run();
     }
     return json({ ok: true });
+  }
+
+  // ── TỰ ĐỘNG CHẤM ĐIỂM ĐÁNH GIÁ (AUTO-EVALUATION ENGINE) ───────────
+  if (path === '/api/evaluations/auto-scores' && request.method === 'GET') {
+    await ensureEvaluationAutoSchema(env);
+    const now = new Date();
+    const month = parseInt(url.searchParams.get('month') || String(now.getMonth() + 1), 10);
+    const year = parseInt(url.searchParams.get('year') || String(now.getFullYear()), 10);
+    const deptFilter = String(url.searchParams.get('department') || '').trim();
+    const canViewAll = isAdmin || isHcns(me) || isBgd(me);
+    const canViewDept = canViewAll || isManager || me.role === 'manager';
+
+    let rows = [];
+    if (canViewAll) {
+      const { results = [] } = await env.DB.prepare(`
+        SELECT s.*, u.employee_code, u.full_name, u.department, u.position, u.role
+        FROM evaluation_auto_scores s
+        JOIN users u ON u.id = s.user_id
+        WHERE s.month = ? AND s.year = ? AND u.is_active = 1
+        ORDER BY s.total_score DESC, u.full_name ASC
+      `).bind(month, year).all();
+      rows = results;
+      if (deptFilter) {
+        const dk = deptNormKey(deptFilter);
+        rows = rows.filter(r => deptNormKey(r.department || '') === dk);
+      }
+    } else if (canViewDept) {
+      const { results = [] } = await env.DB.prepare(`
+        SELECT s.*, u.employee_code, u.full_name, u.department, u.position, u.role
+        FROM evaluation_auto_scores s
+        JOIN users u ON u.id = s.user_id
+        WHERE s.month = ? AND s.year = ? AND u.is_active = 1
+        ORDER BY s.total_score DESC, u.full_name ASC
+      `).bind(month, year).all();
+      const myDeptKey = deptNormKey(me.department || '');
+      rows = results.filter(r => deptNormKey(r.department || '') === myDeptKey || Number(r.user_id) === Number(me.id));
+    } else {
+      const { results = [] } = await env.DB.prepare(`
+        SELECT s.*, u.employee_code, u.full_name, u.department, u.position, u.role
+        FROM evaluation_auto_scores s
+        JOIN users u ON u.id = s.user_id
+        WHERE s.month = ? AND s.year = ? AND s.user_id = ?
+      `).bind(month, year, me.id).all();
+      rows = results;
+    }
+
+    const mapped = rows.map(r => ({
+      ...r,
+      scores: safeParseJSON(r.scores_json) || {},
+      evidence: safeParseJSON(r.evidence_json) || {},
+      group_scores: { group1: r.group1_score, group2: r.group2_score, group3: r.group3_score },
+    }));
+
+    return json({
+      month,
+      year,
+      can_run_batch: canViewDept,
+      can_view_all: canViewAll,
+      scores: mapped,
+    });
+  }
+
+  if (path === '/api/evaluations/auto-preview' && request.method === 'GET') {
+    await ensureEvaluationAutoSchema(env);
+    const now = new Date();
+    const targetUserId = parseInt(url.searchParams.get('user_id') || String(me.id), 10);
+    const month = parseInt(url.searchParams.get('month') || String(now.getMonth() + 1), 10);
+    const year = parseInt(url.searchParams.get('year') || String(now.getFullYear()), 10);
+    const includeAi = url.searchParams.get('ai') === '1';
+    const canViewAll = isAdmin || isHcns(me) || isBgd(me);
+    const canViewDept = canViewAll || isManager || me.role === 'manager';
+
+    if (targetUserId !== Number(me.id) && !canViewDept) {
+      return json({ error: 'Bạn chỉ có quyền xem phiếu đánh giá tự động của chính mình' }, 403);
+    }
+    if (targetUserId !== Number(me.id) && !canViewAll) {
+      const targetU = await env.DB.prepare('SELECT department FROM users WHERE id = ?').bind(targetUserId).first();
+      if (!targetU || deptNormKey(targetU.department || '') !== deptNormKey(me.department || '')) {
+        return json({ error: 'Bạn chỉ có quyền xem nhân sự trong phòng ban của mình' }, 403);
+      }
+    }
+
+    const result = await computeEmployeeAutoEvaluation(env, targetUserId, { month, year, includeAiSummary: includeAi });
+    if (!result.ok) return json({ error: result.error }, result.status || 400);
+
+    if (includeAi && result.ai_summary) {
+      await env.DB.prepare(
+        'UPDATE evaluation_auto_scores SET ai_summary = ? WHERE user_id = ? AND month = ? AND year = ?'
+      ).bind(result.ai_summary, targetUserId, month, year).run().catch(() => {});
+    }
+    return json(result);
+  }
+
+  if (path === '/api/evaluations/auto-score-batch' && request.method === 'POST') {
+    const canViewAll = isAdmin || isHcns(me) || isBgd(me);
+    const canRunDept = canViewAll || isManager || me.role === 'manager';
+    if (!canRunDept) {
+      return json({ error: 'Chỉ Admin / HCNS / BGĐ / Trưởng phòng mới có quyền chạy chấm điểm tự động' }, 403);
+    }
+    const b = await request.json().catch(() => ({}));
+    const now = new Date();
+    const month = parseInt(b.month || String(now.getMonth() + 1), 10);
+    const year = parseInt(b.year || String(now.getFullYear()), 10);
+    const department = canViewAll ? String(b.department || '').trim() : String(me.department || '').trim();
+    const includeAiSummary = Boolean(b.include_ai_summary);
+    const notifyN8n = b.notify_n8n !== false;
+
+    const result = await runBatchAutoEvaluation(env, {
+      month,
+      year,
+      department,
+      actor: me,
+      includeAiSummary,
+      notifyN8n,
+    });
+    if (typeof broadcastAppEvent === 'function') {
+      await broadcastAppEvent(env, 'evaluation', 'evaluation:auto_scored', { month, year, count: result.count }, { actorId: me.id }).catch(() => {});
+    }
+    return json(result);
   }
 
   // ── ĐÁNH GIÁ HIỆU SUẤT (Performance Evaluation) — TTS workflow ─────

@@ -606,6 +606,15 @@ export const api = {
     return req('GET', '/api/evaluations' + (q ? '?' + q : ''));
   },
   getEvaluation:     (id) => req('GET', `/api/evaluations/${id}`),
+  getEvaluationAutoScores: (params = {}) => {
+    const q = new URLSearchParams(Object.fromEntries(Object.entries(params).filter(([, v]) => v !== '' && v != null))).toString();
+    return req('GET', '/api/evaluations/auto-scores' + (q ? '?' + q : ''));
+  },
+  previewEvaluationAutoScore: (params = {}) => {
+    const q = new URLSearchParams(Object.fromEntries(Object.entries(params).filter(([, v]) => v !== '' && v != null))).toString();
+    return req('GET', '/api/evaluations/auto-preview' + (q ? '?' + q : ''));
+  },
+  runEvaluationAutoScoreBatch: (d = {}) => req('POST', '/api/evaluations/auto-score-batch', d).then(r => { inv('/api/evaluations'); return r; }),
   assignEvaluation:  (d) => req('POST', '/api/evaluations', d).then(r => { inv('/api/evaluations'); return r; }),
   evalAction: (id, body) => req('POST', `/api/evaluations/${id}/action`, body).then(r => { inv('/api/evaluations'); return r; }),
   saveEvalPeriodNote: (id, note) => req('POST', `/api/eval-periods/${id}/note`, { note }).then(r => { inv('/api/eval-periods'); return r; }),
