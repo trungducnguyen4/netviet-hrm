@@ -145,6 +145,7 @@ export async function ensureRecruitmentSchema(env) {
     "ALTER TABLE candidates ADD COLUMN reject_scheduled_at TEXT DEFAULT ''",
     "ALTER TABLE candidates ADD COLUMN reject_sent_at TEXT DEFAULT ''",
     "ALTER TABLE candidates ADD COLUMN manual_override_by INTEGER DEFAULT NULL",
+    "ALTER TABLE candidates ADD COLUMN ai_criteria_json TEXT DEFAULT ''",
   ];
   for (const sql of alterCols) {
     try { await env.DB.prepare(sql).run(); } catch (_) {}
@@ -1291,7 +1292,7 @@ export async function scoreCandidateWithGemini(env, candidate, jobOpening = null
   const prompt = [
     'Bạn là chuyên gia Tuyển dụng (HR Tech ATS) của NetViet Marketing Pro.',
     'Hãy chấm điểm độ phù hợp (0-100) của ứng viên dưới đây với vị trí ứng tuyển và trả về ĐÚNG 1 JSON object hợp lệ (không bọc markdown):',
-    '{"fit_score": 0-100, "recommendation": "Phỏng vấn ngay" | "Cân nhắc" | "Chưa phù hợp", "summary": "Tóm tắt ngắn gọn 2 câu tiếng Việt về điểm mạnh và điểm cần làm rõ", "skills": ["kỹ năng 1", "kỹ năng 2"], "alt_position_suggested": "Tên vị trí khác phù hợp hơn nếu điểm < 70, nếu không để rỗng", "education_status": "student" | "fresh_grad" | "graduated" | "unknown", "hands_on_months": 0, "has_relevant_experience": true}',
+    '{"fit_score": 0-100, "recommendation": "Phỏng vấn ngay" | "Cân nhắc" | "Chưa phù hợp", "summary": "Tóm tắt ngắn gọn 2 câu tiếng Việt về điểm mạnh và điểm cần làm rõ", "skills": ["kỹ năng đáp ứng 1", "kỹ năng đáp ứng 2"], "missing_skills": ["kỹ năng còn thiếu 1", "kỹ năng còn thiếu 2"], "criteria_scores": {"location": 0-100, "salary": 0-100, "industry": 0-100, "job_title": 0-100, "experience_years": 0-100, "relevant_experience": 0-100, "education": 0-100, "skills": 0-100}, "alt_position_suggested": "Tên vị trí khác phù hợp hơn nếu điểm < 70, nếu không để rỗng", "education_status": "student" | "fresh_grad" | "graduated" | "unknown", "hands_on_months": 0, "has_relevant_experience": true}',
     'Lưu ý: education_status = "student" nếu ứng viên đang là sinh viên ĐH/CĐ chưa tốt nghiệp; hands_on_months = số tháng kinh nghiệm thực chiến ĐÚNG chuyên môn vị trí ứng tuyển (0 nếu chưa có); has_relevant_experience = false nếu chưa từng làm thực tế vai trò này.',
     '',
     '--- HỒ SƠ ỨNG VIÊN ---',
@@ -1441,12 +1442,37 @@ export async function scoreCandidateWithGemini(env, candidate, jobOpening = null
     : (candidate.has_relevant_experience ?? null);
   const budgetEval = evaluateSalaryBudget(candidate.expected_salary || '', job?.salary_range || '', candidate.department || '');
 
+  const clampScore = (v, fallback) => {
+    const num = Number(v);
+    return Number.isFinite(num) ? Math.max(0, Math.min(100, Math.round(num))) : fallback;
+  };
+  const rawCrit = parsed.criteria_scores && typeof parsed.criteria_scores === 'object' ? parsed.criteria_scores : {};
+  const missingSkills = Array.isArray(parsed.missing_skills)
+    ? parsed.missing_skills.map(s => String(s || '').trim()).filter(Boolean).slice(0, 12)
+    : [];
+  const aiCriteriaObj = {
+    scores: {
+      location: clampScore(rawCrit.location, 85),
+      salary: clampScore(rawCrit.salary, budgetEval.overBudget ? 35 : 90),
+      industry: clampScore(rawCrit.industry, fitScore),
+      job_title: clampScore(rawCrit.job_title, fitScore),
+      experience_years: clampScore(rawCrit.experience_years, handsOnMonths !== null ? Math.min(100, handsOnMonths * 6) : Math.max(20, fitScore - 10)),
+      relevant_experience: clampScore(rawCrit.relevant_experience, hasRelevantExp === 1 ? Math.max(65, fitScore) : (hasRelevantExp === 0 ? 25 : fitScore)),
+      education: clampScore(rawCrit.education, eduStatus === 'graduated' ? 90 : eduStatus === 'fresh_grad' ? 75 : eduStatus === 'student' ? 45 : 70),
+      skills: clampScore(rawCrit.skills, fitScore),
+    },
+    missing_skills: missingSkills,
+    location_label: job?.location || 'TP. Hồ Chí Minh',
+  };
+  const aiCriteriaJson = JSON.stringify(aiCriteriaObj);
+
   const updatedCandidate = {
     ...candidate,
     ai_fit_score: fitScore,
     ai_recommendation: recommendation,
     ai_summary: summary,
     ai_skills: skillsStr,
+    ai_criteria: aiCriteriaObj,
     alt_position_suggested: altPos,
     salary_over_budget: budgetEval.overBudget,
     education_status: eduStatus,
@@ -1478,12 +1504,13 @@ export async function scoreCandidateWithGemini(env, candidate, jobOpening = null
           alt_position_suggested = ?, salary_over_budget = ?,
           education_status = ?, hands_on_months = ?, has_relevant_experience = ?,
           shortlist_status = ?, disqualification_reasons = ?, reject_scheduled_at = ?,
+          ai_criteria_json = ?,
           ai_score_status = 'scored', ai_score_error = '', ai_scored_at = datetime('now','localtime')
       WHERE id = ?
     `).bind(
       fitScore, recommendation, summary, skillsStr, altPos, budgetEval.overBudget,
       eduStatus, handsOnMonths, hasRelevantExp,
-      shortlistResult.shortlist_status, reasonsJson, rejectScheduledAt, candidate.id
+      shortlistResult.shortlist_status, reasonsJson, rejectScheduledAt, aiCriteriaJson, candidate.id
     ).run();
 
     // Dispatch candidate.rejected to n8n Wait node with configured delay_hours + hard_delete_after_send
@@ -1515,12 +1542,13 @@ export async function scoreCandidateWithGemini(env, candidate, jobOpening = null
           alt_position_suggested = ?, salary_over_budget = ?,
           education_status = ?, hands_on_months = ?, has_relevant_experience = ?,
           shortlist_status = ?, disqualification_reasons = ?, reject_scheduled_at = '',
+          ai_criteria_json = ?,
           ai_score_status = 'scored', ai_score_error = '', ai_scored_at = datetime('now','localtime')
       WHERE id = ?
     `).bind(
       fitScore, recommendation, summary, skillsStr, altPos, budgetEval.overBudget,
       eduStatus, handsOnMonths, hasRelevantExp,
-      shortlistResult.shortlist_status, reasonsJson, candidate.id
+      shortlistResult.shortlist_status, reasonsJson, aiCriteriaJson, candidate.id
     ).run();
   }
 
@@ -1532,6 +1560,7 @@ export async function scoreCandidateWithGemini(env, candidate, jobOpening = null
     ai_recommendation: recommendation,
     ai_summary: summary,
     ai_skills: skillsStr,
+    ai_criteria: aiCriteriaObj,
     alt_position_suggested: altPos,
     salary_over_budget: budgetEval.overBudget,
     education_status: eduStatus,
