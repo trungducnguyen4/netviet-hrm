@@ -1770,6 +1770,18 @@ function openAiEvaluationModal(cand, onRescored) {
   ];
 
   const missingSkills = Array.isArray(parsedCriteria?.missing_skills) ? parsedCriteria.missing_skills : [];
+  const evidenceHighlights = Array.isArray(parsedCriteria?.evidence_highlights) ? parsedCriteria.evidence_highlights : [];
+  const isImageCv = Boolean(
+    cvHref && (
+      String(cand.cv_content_type || '').toLowerCase().startsWith('image/') ||
+      /\.(png|jpg|jpeg|webp)$/i.test(String(cand.cv_original_filename || cand.cv_url || ''))
+    )
+  );
+  const sentimentStyle = (sent) => {
+    if (sent === 'gap') return { color: '#DC2626', bg: 'rgba(239,68,68,0.16)', cardBg: '#FEF2F2', border: '#EF4444', label: 'Thiếu / Rủi ro' };
+    if (sent === 'warning') return { color: '#D97706', bg: 'rgba(245,158,11,0.18)', cardBg: '#FFFBEB', border: '#F59E0B', label: 'Cần kiểm chứng' };
+    return { color: '#059669', bg: 'rgba(16,185,129,0.18)', cardBg: '#ECFDF5', border: '#10B981', label: 'Khớp JD' };
+  };
   const locationLabel = parsedCriteria?.location_label || 'TP. Hồ Chí Minh';
   const verdictTone = score >= 75
     ? { bg: '#ECFDF5', border: '#A7F3D0', color: '#047857', label: cand.ai_recommendation || 'Đề xuất phỏng vấn' }
@@ -1793,19 +1805,32 @@ function openAiEvaluationModal(cand, onRescored) {
   };
 
   openModal(`Phiếu Sàng lọc Năng lực AI — ${cand.name}`, `
+    <style>
+      .ai-ev-box { position:absolute; border-radius:4px; cursor:pointer; transition:all 0.15s ease; box-sizing:border-box; }
+      .ai-ev-box:hover, .ai-ev-box.active { z-index:15; box-shadow:0 0 0 3px rgba(238,77,45,0.32); transform:scale(1.01); }
+      .ai-ev-num { position:absolute; top:-9px; left:-9px; width:18px; height:18px; border-radius:9999px; color:#fff; font-size:10px; font-weight:800; display:inline-flex; align-items:center; justify-content:center; box-shadow:0 1px 4px rgba(15,23,42,0.25); }
+      .ai-ev-card { padding:10px 12px; border-radius:9px; border:1px solid #E2E8F0; background:#fff; cursor:pointer; transition:border-color 0.15s, background 0.15s, box-shadow 0.15s; }
+      .ai-ev-card:hover, .ai-ev-card.active { border-color:#EE4D2D; background:#FFF7F5; box-shadow:0 0 0 2px rgba(238,77,45,0.14); }
+      .ai-modal-tab { height:32px; padding:0 12px; border-radius:7px; border:1px solid transparent; background:transparent; color:#475569; font-size:12.5px; font-weight:600; cursor:pointer; display:inline-flex; align-items:center; gap:6px; transition:all 0.12s; }
+      .ai-modal-tab.active { background:#FFFFFF; color:#0F172A; border-color:#E2E8F0; box-shadow:0 1px 2px rgba(15,23,42,0.06); }
+    </style>
     <div style="display:flex;flex-direction:column;gap:14px;">
-      <!-- Top HR Summary Strip -->
-      <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:10px 14px;border-radius:10px;background:#F8FAFC;border:1px solid #E2E8F0;">
-        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
-          <span style="display:inline-flex;align-items:center;gap:5px;height:24px;padding:0 10px;border-radius:9999px;background:${verdictTone.bg};border:1px solid ${verdictTone.border};color:${verdictTone.color};font-size:12px;font-weight:700;">
-            ${icon('sparkles', 'xs')} <span>${esc(verdictTone.label)}</span>
-          </span>
-          <span style="font-size:12.5px;color:#334155;">Vị trí: <strong>${esc(cand.position || '—')}</strong> · ${esc(cand.department || '—')}</span>
+      <!-- Top HR Summary Strip + 2-Tab Switcher -->
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:8px 12px;border-radius:10px;background:#F8FAFC;border:1px solid #E2E8F0;">
+        <div style="display:inline-flex;align-items:center;gap:4px;padding:3px;border-radius:9px;background:#F1F5F9;">
+          <button type="button" class="ai-modal-tab active" data-ai-tab="scorecard">${icon('barChart3', 'xs')} <span>Bản đồ năng lực &amp; Tiêu chí</span></button>
+          <button type="button" class="ai-modal-tab" data-ai-tab="highlighter">${icon('eye', 'xs')} <span>Soi CV &amp; Highlight bằng chứng (${evidenceHighlights.length})</span></button>
         </div>
-        <div style="font-size:11.5px;color:#64748B;font-variant-numeric:tabular-nums;">
-          ${cand.application_code ? `Mã: <strong>${esc(cand.application_code)}</strong>` : ''}${cand.ai_scored_at ? ` · Chấm lúc ${esc(cand.ai_scored_at)}` : ''}
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+          <span style="display:inline-flex;align-items:center;gap:5px;height:24px;padding:0 10px;border-radius:9999px;background:${verdictTone.bg};border:1px solid ${verdictTone.border};color:${verdictTone.color};font-size:12px;font-weight:700;">
+            ${icon('sparkles', 'xs')} <span>${esc(verdictTone.label)} (${score}%)</span>
+          </span>
+          <span style="font-size:11.5px;color:#64748B;font-variant-numeric:tabular-nums;">${cand.application_code ? esc(cand.application_code) : ''}</span>
         </div>
       </div>
+
+      <!-- TAB 1: SCORECARD & OCTAGONAL RADAR -->
+      <div id="ai-tab-scorecard" style="display:flex;flex-direction:column;gap:14px;">
 
       <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(275px,1fr));gap:16px;align-items:start;">
         <!-- Left: NetViet Octagonal Talent Radar -->
@@ -1867,6 +1892,67 @@ function openAiEvaluationModal(cand, onRescored) {
           <strong>Đề xuất điều chuyển vị trí phù hợp hơn:</strong> ${esc(cand.alt_position_suggested)}
         </div>
       ` : ''}
+      </div>
+
+      <!-- TAB 2: TURNITIN-STYLE CV EVIDENCE HIGHLIGHTER -->
+      <div id="ai-tab-highlighter" style="display:none;">
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:14px;align-items:start;">
+          <!-- Left: Live CV Document with Bounding Box Overlays -->
+          <div style="border:1px solid #E2E8F0;border-radius:10px;background:#F8FAFC;padding:10px;max-height:470px;overflow-y:auto;">
+            ${cvHref
+              ? (isImageCv
+                ? `<div id="ai-cv-stage" style="position:relative;width:100%;display:inline-block;border-radius:6px;overflow:hidden;border:1px solid #E2E8F0;background:#fff;">
+                     <img src="${esc(cvHref)}" alt="CV ${esc(cand.name)}" style="width:100%;height:auto;display:block;"/>
+                     ${evidenceHighlights.map((h, i) => {
+                       if (!Array.isArray(h.bbox) || h.bbox.length !== 4) return '';
+                       const st = sentimentStyle(h.sentiment);
+                       const [ymin, xmin, ymax, xmax] = h.bbox;
+                       const top = (ymin / 10).toFixed(2);
+                       const left = (xmin / 10).toFixed(2);
+                       const height = Math.max(2, (ymax - ymin) / 10).toFixed(2);
+                       const width = Math.max(4, (xmax - xmin) / 10).toFixed(2);
+                       return `
+                         <div class="ai-ev-box" data-ev-id="${esc(h.id)}" title="${esc(h.criterion)}: ${esc(h.note)}"
+                              style="top:${top}%;left:${left}%;width:${width}%;height:${height}%;background:${st.bg};border:2px solid ${st.border};">
+                           <span class="ai-ev-num" style="background:${st.border};">${i + 1}</span>
+                         </div>
+                       `;
+                     }).join('')}
+                   </div>`
+                : `<iframe src="${esc(cvHref)}" style="width:100%;height:440px;border:1px solid #E2E8F0;border-radius:6px;background:#fff;" title="CV ${esc(cand.name)}"></iframe>`)
+              : `<div style="padding:36px 16px;text-align:center;color:#94A3B8;font-size:13px;">Ứng viên chưa đính kèm tệp CV để soi trực tiếp.</div>`}
+          </div>
+
+          <!-- Right: Synchronized AI Evidence Findings Sidebar -->
+          <div style="display:flex;flex-direction:column;gap:8px;max-height:470px;overflow-y:auto;padding-right:2px;">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding-bottom:6px;border-bottom:1px solid #E2E8F0;">
+              <span style="font-size:11.5px;font-weight:700;color:#0F172A;text-transform:uppercase;letter-spacing:0.04em;">Dẫn chứng AI trích xuất từ CV</span>
+              <span style="font-size:11px;color:#64748B;">Di chuột / bấm để soi vị trí</span>
+            </div>
+            ${evidenceHighlights.length
+              ? evidenceHighlights.map((h, i) => {
+                  const st = sentimentStyle(h.sentiment);
+                  return `
+                    <div class="ai-ev-card" data-ev-id="${esc(h.id)}">
+                      <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:5px;">
+                        <div style="display:inline-flex;align-items:center;gap:6px;">
+                          <span style="width:18px;height:18px;border-radius:9999px;background:${st.border};color:#fff;font-size:10.5px;font-weight:800;display:inline-flex;align-items:center;justify-content:center;">${i + 1}</span>
+                          <span style="font-size:12px;font-weight:700;color:#0F172A;">${esc(h.criterion)}</span>
+                        </div>
+                        <span style="font-size:10.5px;font-weight:600;padding:1px 7px;border-radius:9999px;background:${st.cardBg};color:${st.color};border:1px solid ${st.border}44;">${st.label}</span>
+                      </div>
+                      ${h.quote ? `<div style="font-size:11.5px;color:#334155;background:#F8FAFC;border-left:2.5px solid ${st.border};padding:4px 8px;border-radius:4px;margin-bottom:5px;font-style:italic;">"${esc(h.quote)}"</div>` : ''}
+                      ${h.note ? `<div style="font-size:12px;color:#475569;line-height:1.45;">${esc(h.note)}</div>` : ''}
+                    </div>
+                  `;
+                }).join('')
+              : `<div style="padding:20px 14px;border-radius:10px;border:1px dashed #CBD5E1;background:#F8FAFC;text-align:center;display:flex;flex-direction:column;align-items:center;gap:10px;">
+                   <div style="font-size:12.5px;color:#475569;line-height:1.5;">Hồ sơ này được chấm trước khi bật tính năng <strong>Highlight tọa độ CV</strong>. Bấm nút bên dưới để Gemini Vision quét và khoanh vùng trực tiếp trên CV!</div>
+                   <button type="button" id="btn-scan-highlights" class="btn-primary btn-sm" style="height:32px;">${icon('sparkles', 'xs')} <span>Quét &amp; Highlight CV bằng AI</span></button>
+                 </div>`}
+          </div>
+        </div>
+      </div>
 
       <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding-top:6px;border-top:1px solid #E2E8F0;">
         <div>
@@ -1880,26 +1966,65 @@ function openAiEvaluationModal(cand, onRescored) {
   `);
 
   document.getElementById('btn-close-ai-detail')?.addEventListener('click', closeModal);
-  document.getElementById('btn-modal-rescore-ai')?.addEventListener('click', async (e) => {
-    const btn = e.currentTarget;
+
+  // Switch between Scorecard tab & Turnitin-style CV Evidence Highlighter tab
+  document.querySelectorAll('.ai-modal-tab').forEach(tabBtn => {
+    tabBtn.addEventListener('click', () => {
+      const target = tabBtn.dataset.aiTab;
+      document.querySelectorAll('.ai-modal-tab').forEach(b => b.classList.toggle('active', b === tabBtn));
+      const scEl = document.getElementById('ai-tab-scorecard');
+      const hlEl = document.getElementById('ai-tab-highlighter');
+      if (scEl) scEl.style.display = target === 'scorecard' ? 'flex' : 'none';
+      if (hlEl) hlEl.style.display = target === 'highlighter' ? 'block' : 'none';
+    });
+  });
+
+  // Two-way synchronized highlighting between CV bounding boxes & Evidence cards
+  const setActiveEvidence = (evId, scrollTarget = null) => {
+    document.querySelectorAll('.ai-ev-box, .ai-ev-card').forEach(el => {
+      el.classList.toggle('active', el.dataset.evId === evId);
+    });
+    if (scrollTarget === 'box') {
+      document.querySelector(`.ai-ev-box[data-ev-id="${evId}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    } else if (scrollTarget === 'card') {
+      document.querySelector(`.ai-ev-card[data-ev-id="${evId}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+  };
+  document.querySelectorAll('.ai-ev-card').forEach(card => {
+    card.addEventListener('mouseenter', () => setActiveEvidence(card.dataset.evId));
+    card.addEventListener('click', () => setActiveEvidence(card.dataset.evId, 'box'));
+  });
+  document.querySelectorAll('.ai-ev-box').forEach(box => {
+    box.addEventListener('mouseenter', () => setActiveEvidence(box.dataset.evId));
+    box.addEventListener('click', () => setActiveEvidence(box.dataset.evId, 'card'));
+  });
+
+  const triggerRescore = async (btn, defaultHtml) => {
     btn.disabled = true;
-    btn.textContent = 'Đang chấm lại...';
+    btn.textContent = 'Đang quét AI...';
     try {
       const res = await api.scoreCandidateAi(cand.id);
       if (res.ok) {
-        toast(`Đã chấm lại: ${res.ai_fit_score}/100 (${res.ai_recommendation})`, 'success');
+        toast(`Đã chấm & trích xuất ${res.ai_criteria?.evidence_highlights?.length || 0} vùng highlight CV (${res.ai_fit_score}/100)`, 'success');
         closeModal();
         onRescored?.();
       } else {
         toast(`Lỗi chấm lại: ${res.ai_score_error || res.error}`, 'error');
         btn.disabled = false;
-        btn.innerHTML = `${icon('refreshCw', 'xs')} <span>Chấm lại AI</span>`;
+        btn.innerHTML = defaultHtml;
       }
     } catch (err) {
       toast(err.message || 'Lỗi chấm lại AI', 'error');
       btn.disabled = false;
-      btn.innerHTML = `${icon('refreshCw', 'xs')} <span>Chấm lại AI</span>`;
+      btn.innerHTML = defaultHtml;
     }
+  };
+
+  document.getElementById('btn-modal-rescore-ai')?.addEventListener('click', (e) => {
+    triggerRescore(e.currentTarget, `${icon('refreshCw', 'xs')} <span>Chấm lại AI</span>`);
+  });
+  document.getElementById('btn-scan-highlights')?.addEventListener('click', (e) => {
+    triggerRescore(e.currentTarget, `${icon('sparkles', 'xs')} <span>Quét &amp; Highlight CV bằng AI</span>`);
   });
 }
 
