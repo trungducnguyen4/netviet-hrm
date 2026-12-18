@@ -27,6 +27,21 @@ for (const dirName of dirsToCopy) {
   }
 }
 
+// Copy the browser PDF renderer used by the recruitment CV highlighter.
+const pdfJsSource = path.join(root, 'node_modules', 'pdfjs-dist');
+const pdfJsDest = path.join(pub, 'src', 'vendor', 'pdfjs');
+if (fs.existsSync(pdfJsSource)) {
+  fs.mkdirSync(pdfJsDest, { recursive: true });
+  fs.cpSync(path.join(pdfJsSource, 'build'), path.join(pdfJsDest, 'build'), { recursive: true, force: true });
+  fs.cpSync(path.join(pdfJsSource, 'build', 'pdf.mjs'), path.join(pdfJsDest, 'pdf.mjs'), { force: true });
+  fs.cpSync(path.join(pdfJsSource, 'build', 'pdf.worker.mjs'), path.join(pdfJsDest, 'pdf.worker.mjs'), { force: true });
+  fs.cpSync(path.join(pdfJsSource, 'cmaps'), path.join(pdfJsDest, 'cmaps'), { recursive: true, force: true });
+  fs.cpSync(path.join(pdfJsSource, 'standard_fonts'), path.join(pdfJsDest, 'standard_fonts'), { recursive: true, force: true });
+  console.log('  -> Copied PDF.js assets: src/vendor/pdfjs/');
+} else {
+  console.warn('  [WARN] pdfjs-dist not found; run npm install');
+}
+
 // 2. Copy root asset files
 const filesToCopy = [
   'index.html',
