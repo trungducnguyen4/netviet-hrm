@@ -1292,8 +1292,8 @@ export async function scoreCandidateWithGemini(env, candidate, jobOpening = null
   const prompt = [
     'Bạn là chuyên gia Tuyển dụng (HR Tech ATS) của NetViet Marketing Pro.',
     'Hãy chấm điểm độ phù hợp (0-100) của ứng viên dưới đây với vị trí ứng tuyển và trả về ĐÚNG 1 JSON object hợp lệ (không bọc markdown):',
-    '{"fit_score": 0-100, "recommendation": "Phỏng vấn ngay" | "Cân nhắc" | "Chưa phù hợp", "summary": "Tóm tắt ngắn gọn 2 câu tiếng Việt về điểm mạnh và điểm cần làm rõ", "skills": ["kỹ năng đáp ứng 1", "kỹ năng đáp ứng 2"], "missing_skills": ["kỹ năng còn thiếu 1", "kỹ năng còn thiếu 2"], "criteria_scores": {"location": 0-100, "salary": 0-100, "industry": 0-100, "job_title": 0-100, "experience_years": 0-100, "relevant_experience": 0-100, "education": 0-100, "skills": 0-100}, "alt_position_suggested": "Tên vị trí khác phù hợp hơn nếu điểm < 70, nếu không để rỗng", "education_status": "student" | "fresh_grad" | "graduated" | "unknown", "hands_on_months": 0, "has_relevant_experience": true}',
-    'Lưu ý: education_status = "student" nếu ứng viên đang là sinh viên ĐH/CĐ chưa tốt nghiệp; hands_on_months = số tháng kinh nghiệm thực chiến ĐÚNG chuyên môn vị trí ứng tuyển (0 nếu chưa có); has_relevant_experience = false nếu chưa từng làm thực tế vai trò này.',
+    '{"fit_score": 0-100, "recommendation": "Phỏng vấn ngay" | "Cân nhắc" | "Chưa phù hợp", "summary": "Tóm tắt ngắn gọn 2 câu tiếng Việt về điểm mạnh và điểm cần làm rõ", "skills": ["kỹ năng đáp ứng 1", "kỹ năng đáp ứng 2"], "missing_skills": ["kỹ năng còn thiếu 1", "kỹ năng còn thiếu 2"], "criteria_scores": {"location": 0-100, "salary": 0-100, "industry": 0-100, "job_title": 0-100, "experience_years": 0-100, "relevant_experience": 0-100, "education": 0-100, "skills": 0-100}, "evidence_highlights": [{"criterion": "Kỹ năng lõi | Thực chiến | Học vấn | Dự án | Rủi ro", "sentiment": "match" | "warning" | "gap", "quote": "Trích dẫn ngắn chính xác 1 dòng xuất hiện trên CV", "note": "Giải thích ngắn cho HCNS vì sao đoạn này cộng hoặc trừ điểm", "bbox": [ymin, xmin, ymax, xmax]}], "alt_position_suggested": "Tên vị trí khác phù hợp hơn nếu điểm < 70, nếu không để rỗng", "education_status": "student" | "fresh_grad" | "graduated" | "unknown", "hands_on_months": 0, "has_relevant_experience": true}',
+    'Lưu ý: education_status = "student" nếu ứng viên đang là sinh viên ĐH/CĐ chưa tốt nghiệp; hands_on_months = số tháng kinh nghiệm thực chiến ĐÚNG chuyên môn vị trí ứng tuyển (0 nếu chưa có); has_relevant_experience = false nếu chưa từng làm thực tế vai trò này. Với evidence_highlights: trích xuất 4-6 vùng quan trọng nhất trên ảnh/PDF CV kèm tọa độ bbox [ymin, xmin, ymax, xmax] theo thang chuẩn hóa 0-1000 của Gemini Vision để highlight trực tiếp lên CV.',
     '',
     '--- HỒ SƠ ỨNG VIÊN ---',
     `Họ tên: ${candidate.name || ''}`,
@@ -1345,7 +1345,7 @@ export async function scoreCandidateWithGemini(env, candidate, jobOpening = null
             contents: [{ role: 'user', parts: geminiParts }],
             generationConfig: {
               temperature: 0.2,
-              maxOutputTokens: 512,
+              maxOutputTokens: 1400,
               responseMimeType: 'application/json',
             },
           }),
@@ -1390,7 +1390,7 @@ export async function scoreCandidateWithGemini(env, candidate, jobOpening = null
         systemPrompt: 'Bạn là chuyên gia Tuyển dụng (HR Tech ATS) của NetViet Marketing Pro. Chỉ trả về ĐÚNG 1 JSON object hợp lệ (không thêm chữ ngoài JSON).',
         messages: [{ role: 'user', content: prompt }],
         temperature: 0.2,
-        maxTokens: 512,
+        maxTokens: 1200,
       });
       if (gwRes && gwRes.provider && gwRes.provider !== 'heuristic' && gwRes.content) {
         const gwText = String(typeof gwRes.content === 'string' ? gwRes.content : JSON.stringify(gwRes.content)).trim();
@@ -1450,6 +1450,26 @@ export async function scoreCandidateWithGemini(env, candidate, jobOpening = null
   const missingSkills = Array.isArray(parsed.missing_skills)
     ? parsed.missing_skills.map(s => String(s || '').trim()).filter(Boolean).slice(0, 12)
     : [];
+  const rawHighlights = Array.isArray(parsed.evidence_highlights) ? parsed.evidence_highlights : [];
+  const evidenceHighlights = rawHighlights.slice(0, 8).map((h, idx) => {
+    const rawBox = Array.isArray(h?.bbox) && h.bbox.length === 4 ? h.bbox.map(Number) : null;
+    const validBox = rawBox && rawBox.every(Number.isFinite) && rawBox[2] > rawBox[0] && rawBox[3] > rawBox[1]
+      && rawBox.every(v => v >= 0 && v <= 1000)
+      ? rawBox.map(v => Math.round(v))
+      : null;
+    const sent = ['match', 'warning', 'gap'].includes(String(h?.sentiment || '').toLowerCase())
+      ? String(h.sentiment).toLowerCase()
+      : 'match';
+    return {
+      id: `ev-${idx + 1}`,
+      criterion: String(h?.criterion || 'Tiêu chí JD').trim().slice(0, 60),
+      sentiment: sent,
+      quote: String(h?.quote || '').trim().slice(0, 220),
+      note: String(h?.note || '').trim().slice(0, 260),
+      bbox: validBox,
+    };
+  }).filter(h => h.quote || h.note);
+
   const aiCriteriaObj = {
     scores: {
       location: clampScore(rawCrit.location, 85),
@@ -1462,6 +1482,7 @@ export async function scoreCandidateWithGemini(env, candidate, jobOpening = null
       skills: clampScore(rawCrit.skills, fitScore),
     },
     missing_skills: missingSkills,
+    evidence_highlights: evidenceHighlights,
     location_label: job?.location || 'TP. Hồ Chí Minh',
   };
   const aiCriteriaJson = JSON.stringify(aiCriteriaObj);

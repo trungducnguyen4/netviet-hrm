@@ -1251,10 +1251,18 @@ export async function handleRecruitmentRoutes(request, env, me, path, url, { bro
         const row = await env.DB.prepare('SELECT filename, content_type, base64_data FROM candidate_cv_files WHERE candidate_id = ?')
           .bind(candidateId).first().catch(() => null);
         if (!row || !row.base64_data) return json({ error: 'Không tìm thấy tệp CV trong cơ sở dữ liệu' }, 404);
-        const bin = atob(row.base64_data);
-        const bytes = new Uint8Array(bin.length);
-        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+        let bytes;
+        if (typeof Uint8Array.fromBase64 === 'function') {
+          bytes = Uint8Array.fromBase64(row.base64_data);
+        } else if (typeof Buffer !== 'undefined' && typeof Buffer.from === 'function') {
+          bytes = Buffer.from(row.base64_data, 'base64');
+        } else {
+          const bin = atob(row.base64_data);
+          bytes = new Uint8Array(bin.length);
+          for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+        }
         headers.set('Content-Type', row.content_type || candidate.cv_content_type || 'application/pdf');
+        headers.set('Cache-Control', 'private, max-age=300');
         return new Response(bytes, { headers });
       }
 
