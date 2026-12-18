@@ -1,0 +1,430 @@
+// ════════════════════════════════════════════════════════════════════════════
+//  RAG Chatbot Control Center (#/rag-control) — 8-Stage Architecture Tree
+// ════════════════════════════════════════════════════════════════════════════
+import { api } from '../api.js?v=20261209-recruitment-v1';
+import { esc, toast } from '../utils.js?v=20261209-recruitment-v1';
+import { icon } from '../icons.js';
+
+const RAG_STAGES = [
+  {
+    id: 'stage-1',
+    num: 1,
+    title: '1. DATA SOURCES & LOADERS',
+    headerBg: '#1E3A8A',
+    headerColor: '#FFFFFF',
+    items: [
+      {
+        id: 'pdfs-docs',
+        label: 'PDFs / Docs',
+        active: true,
+        color: '#DC2626',
+        badge: 'PDF.js + OCR',
+        desc: 'Đọc quy chế công ty, nội quy lao động, chính sách nhân sự & CV ứng viên (PDF.js + Tesseract.js OCR).',
+        file: 'src/utils/cv-ocr.js · server/services/rag-knowledge.service.js',
+      },
+      {
+        id: 'web-pages',
+        label: 'Web Pages',
+        active: false,
+        color: '#2563EB',
+        desc: 'Chưa kích hoạt crawler thu thập trang web bên ngoài trong hệ thống nội bộ NetViet.',
+      },
+      {
+        id: 'sql-apis',
+        label: 'SQL / APIs',
+        active: true,
+        color: '#0284C7',
+        badge: 'D1 SQL (85+ bảng)',
+        desc: 'Truy vấn trực tiếp Cloudflare D1 Database (nhân sự, chấm công, nghỉ phép, tuyển dụng, bảng lương) có phân quyền RBAC.',
+        file: 'server/services/ai-assistant.service.js',
+      },
+    ],
+  },
+  {
+    id: 'stage-2',
+    num: 2,
+    title: '2. PARSING & CHUNKING',
+    headerBg: '#4D7C0F',
+    headerColor: '#FFFFFF',
+    items: [
+      {
+        id: 'unstructured',
+        label: 'Unstructured',
+        active: true,
+        color: '#0F766E',
+        badge: 'Custom Chunker',
+        desc: 'Tách đoạn thông minh theo điều khoản quy chế tiếng Việt, giữ ngữ cảnh tiêu đề & metadata phòng ban.',
+        file: 'server/services/rag-knowledge.service.js',
+      },
+      {
+        id: 'docling',
+        label: 'Docling',
+        active: false,
+        color: '#475569',
+        desc: 'Không sử dụng Python Docling server (hệ thống tối ưu thuần Edge trên Cloudflare Workers).',
+      },
+      {
+        id: 'llamaindex',
+        label: 'LlamaIndex',
+        active: false,
+        color: '#1E293B',
+        desc: 'Không dùng framework LlamaIndex; sử dụng pipeline TypeScript/JS nhẹ không phụ thuộc ngoài.',
+      },
+    ],
+  },
+  {
+    id: 'stage-3',
+    num: 3,
+    title: '3. EMBEDDINGS',
+    headerBg: '#DDD6FE',
+    headerColor: '#4C1D95',
+    items: [
+      { id: 'openai-emb', label: 'OpenAI', active: false, color: '#10A37F', desc: 'Không sử dụng OpenAI text-embedding API.' },
+      { id: 'cohere-emb', label: 'Cohere', active: false, color: '#39594D', desc: 'Không sử dụng Cohere Embed.' },
+      { id: 'voyage-ai', label: 'Voyage AI', active: false, color: '#6366F1', desc: 'Không sử dụng Voyage AI Embeddings.' },
+      {
+        id: 'bge',
+        label: 'BGE',
+        active: true,
+        color: '#0D9488',
+        badge: 'Workers AI BGE',
+        desc: 'Sử dụng BAAI BGE Embeddings trên Cloudflare Workers AI kết hợp biểu diễn từ khóa tiếng Việt.',
+        file: 'server/services/rag-knowledge.service.js',
+      },
+      { id: 'jina-emb', label: 'Jina', active: false, color: '#0891B2', desc: 'Không sử dụng Jina Embeddings.' },
+    ],
+  },
+  {
+    id: 'stage-4',
+    num: 4,
+    title: '4. VECTOR STORE',
+    headerBg: '#A7F3D0',
+    headerColor: '#065F46',
+    items: [
+      { id: 'pinecone', label: 'Pinecone', active: false, color: '#0F172A', desc: 'Không dùng Pinecone external cloud.' },
+      { id: 'qdrant', label: 'Qdrant', active: false, color: '#DC2626', desc: 'Không dùng Qdrant cluster.' },
+      { id: 'weaviate', label: 'Weaviate', active: false, color: '#65A30D', desc: 'Không dùng Weaviate.' },
+      {
+        id: 'pgvector',
+        label: 'D1 SQL Vector',
+        subLabel: '(SQLite / pgvector)',
+        active: true,
+        color: '#2563EB',
+        badge: 'Cloudflare D1',
+        desc: 'Lưu trữ chunk & chỉ mục tìm kiếm ngay trong Cloudflare D1 SQLite (tương đương mô hình SQL Vector như pgvector), độ trễ thấp tại Edge.',
+        file: 'server/services/rag-knowledge.service.js',
+      },
+    ],
+  },
+  {
+    id: 'stage-5',
+    num: 5,
+    title: '5. RETRIEVAL & RERANKING',
+    headerBg: '#FDE68A',
+    headerColor: '#92400E',
+    items: [
+      {
+        id: 'hybrid-search',
+        label: 'Hybrid Search',
+        active: true,
+        color: '#D97706',
+        badge: 'Semantic + Lexical',
+        desc: 'Hàm hybridSearch kết hợp điểm ngữ nghĩa + khớp từ khóa chính xác điều khoản nội quy & nhân sự.',
+        file: 'server/services/rag-knowledge.service.js',
+      },
+      {
+        id: 'bm25',
+        label: 'BM25',
+        active: true,
+        color: '#1E293B',
+        badge: 'VN BM25 / TF-IDF',
+        desc: 'Chấm điểm BM25 / TF-IDF chuẩn hóa dấu tiếng Việt giúp bắt chính xác mã nhân viên, điều khoản phạt đi muộn, nghỉ phép.',
+        file: 'server/services/rag-knowledge.service.js',
+      },
+      { id: 'hyde', label: 'HyDE', active: false, color: '#4F46E5', desc: 'Chưa bật Hypothetical Document Embeddings (HyDE).' },
+      { id: 'jina-reranker', label: 'Jina Reranker', active: false, color: '#0891B2', desc: 'Không dùng Jina Reranker API ngoài.' },
+    ],
+  },
+  {
+    id: 'stage-6',
+    num: 6,
+    title: '6. GENERATION (LLM)',
+    headerBg: '#E9D5FF',
+    headerColor: '#581C87',
+    items: [
+      { id: 'claude', label: 'Claude', active: false, color: '#D97706', desc: 'Không dùng Anthropic Claude.' },
+      { id: 'gpt', label: 'GPT', active: false, color: '#10A37F', desc: 'Không dùng OpenAI GPT.' },
+      {
+        id: 'gemini',
+        label: 'Gemini',
+        active: true,
+        color: '#2563EB',
+        badge: 'Primary LLM',
+        desc: 'Google Gemini 2.5 Flash / 2.0 Flash — mô hình chính cho Director Insights, chấm CV Vision & hỏi đáp HR.',
+        file: 'server/services/ai-gateway.service.js',
+      },
+      {
+        id: 'llama',
+        label: 'Llama',
+        active: true,
+        color: '#0284C7',
+        badge: 'Edge Fallback',
+        desc: 'Meta Llama 3.2 / 3.3 chạy trực tiếp trên Cloudflare Workers AI làm lớp dự phòng tự động miễn phí.',
+        file: 'server/services/ai-gateway.service.js',
+      },
+    ],
+  },
+  {
+    id: 'stage-7',
+    num: 7,
+    title: '7. EVALS, GUARDRAILS & OBSERVABILITY',
+    headerBg: '#BBF7D0',
+    headerColor: '#14532D',
+    items: [
+      { id: 'langfuse', label: 'Langfuse', active: false, color: '#DC2626', desc: 'Không dùng Langfuse cloud.' },
+      { id: 'arize-phoenix', label: 'Arize Phoenix', active: false, color: '#EA580C', desc: 'Không dùng Arize Phoenix.' },
+      {
+        id: 'guardrails-ai',
+        label: 'Guardrails AI',
+        active: true,
+        color: '#16A34A',
+        badge: 'Anti-Hallucination',
+        desc: 'verifyFactualGrounding chặn bịa đặt số liệu/nhân viên + 5-Tier RBAC Guard + bộ kiểm thử tự động 9/9 Q&A Audit (npm run test:ai-qa).',
+        file: 'server/services/ai-assistant.service.js · tests/ai-rag-qa-audit.mjs',
+      },
+      { id: 'ragas', label: 'Ragas', active: false, color: '#CA8A04', desc: 'Không dùng Python Ragas.' },
+      { id: 'deepeval', label: 'DeepEval', active: false, color: '#334155', desc: 'Không dùng DeepEval.' },
+    ],
+  },
+  {
+    id: 'stage-8',
+    num: 8,
+    title: '8. DEPLOYMENT',
+    headerBg: '#FEF08A',
+    headerColor: '#854D0E',
+    items: [
+      { id: 'docker', label: 'Docker', active: false, color: '#0284C7', desc: 'Không dùng Docker container.' },
+      { id: 'kubernetes', label: 'Kubernetes', active: false, color: '#2563EB', desc: 'Không dùng Kubernetes cluster.' },
+      {
+        id: 'cloudflare',
+        label: 'Cloudflare',
+        active: true,
+        color: '#F38020',
+        badge: 'Workers + D1 + DO',
+        desc: 'Triển khai toàn bộ hệ thống trên Cloudflare Workers Edge, D1 Database, Durable Objects & Workers AI.',
+        file: 'wrangler.toml · worker.js',
+      },
+      { id: 'aws-bedrock', label: 'AWS Bedrock', active: false, color: '#059669', desc: 'Không dùng AWS Bedrock.' },
+      { id: 'modal', label: 'Modal', active: false, color: '#22C55E', desc: 'Không dùng Modal serverless GPU.' },
+    ],
+  },
+];
+
+function nodeIconHtml(item) {
+  const map = {
+    'pdfs-docs': 'fileText',
+    'web-pages': 'globe',
+    'sql-apis': 'database',
+    'unstructured': 'layers',
+    'docling': 'fileCode',
+    'llamaindex': 'bookOpen',
+    'bge': 'cpu',
+    'pgvector': 'database',
+    'hybrid-search': 'search',
+    'bm25': 'filter',
+    'gemini': 'sparkles',
+    'llama': 'bot',
+    'guardrails-ai': 'shieldCheck',
+    'cloudflare': 'cloud',
+  };
+  const iconName = map[item.id] || 'box';
+  return icon(iconName, 'sm');
+}
+
+export async function render(el, me) {
+  let onlyActive = false;
+  let selectedItem = RAG_STAGES[0].items[2]; // Default: SQL / APIs
+
+  const allItems = RAG_STAGES.flatMap(s => s.items);
+  const activeCount = allItems.filter(i => i.active).length;
+
+  function renderTree() {
+    const renderNode = (item) => {
+      if (onlyActive && !item.active) return '';
+      const isSel = selectedItem?.id === item.id;
+      return `
+        <button type="button"
+          class="rag-node ${item.active ? 'rag-node-active' : 'rag-node-dim'} ${isSel ? 'rag-node-selected' : ''}"
+          data-node-id="${esc(item.id)}"
+          title="${esc(item.label)}: ${esc(item.desc || '')}">
+          <span class="rag-node-icon" style="color:${item.active ? item.color : '#64748B'};background:${item.active ? item.color + '14' : '#F1F5F9'};">
+            ${nodeIconHtml(item)}
+          </span>
+          <span class="rag-node-label">${esc(item.label)}</span>
+          ${item.subLabel ? `<span class="rag-node-sub">${esc(item.subLabel)}</span>` : ''}
+          ${item.active ? `<span class="rag-node-dot" title="Đang sử dụng"></span>` : ''}
+        </button>
+      `;
+    };
+
+    const renderStageBox = (stage) => `
+      <div class="rag-stage-card">
+        <div class="rag-stage-pill" style="background:${stage.headerBg};color:${stage.headerColor};">${esc(stage.title)}</div>
+        <div class="rag-stage-branch-line"></div>
+        <div class="rag-nodes-row">
+          ${stage.items.map(renderNode).join('')}
+        </div>
+      </div>
+    `;
+
+    el.innerHTML = `
+      <style>
+        .rag-page { display:flex; flex-direction:column; gap:16px; }
+        .rag-kpi-grid { display:grid; grid-template-columns:repeat(4, minmax(0, 1fr)); gap:12px; }
+        @media (max-width: 900px) { .rag-kpi-grid { grid-template-columns:repeat(2, minmax(0, 1fr)); } }
+        .rag-canvas { background:#FFFFFF; border:1px solid #E2E8F0; border-radius:14px; padding:22px 18px; display:flex; flex-direction:column; align-items:center; gap:0; overflow-x:auto; }
+        .rag-title-main { font-size:20px; font-weight:800; color:#0F172A; letter-spacing:-0.02em; margin-bottom:14px; text-align:center; }
+        .rag-root-goal { display:inline-flex; align-items:center; gap:8px; padding:8px 20px; border-radius:999px; background:#EFF6FF; border:1.5px solid #93C5FD; color:#1E3A8A; font-weight:700; font-size:13.5px; box-shadow:0 2px 6px rgba(37,99,235,0.1); }
+        .rag-vline { width:2px; height:18px; background:#93C5FD; margin:0 auto; }
+        .rag-row-2 { width:100%; max-width:980px; display:grid; grid-template-columns:1fr 1fr; gap:18px; position:relative; padding-top:14px; }
+        .rag-row-2::before { content:''; position:absolute; top:0; left:25%; right:25%; height:2px; background:#93C5FD; }
+        .rag-row-3 { width:100%; max-width:1080px; display:grid; grid-template-columns:1.1fr 0.95fr 1fr; gap:14px; position:relative; padding-top:14px; }
+        .rag-row-3::before { content:''; position:absolute; top:0; left:16%; right:16%; height:2px; background:#93C5FD; }
+        .rag-row-1 { width:100%; max-width:760px; display:flex; justify-content:center; padding-top:6px; }
+        @media (max-width: 960px) {
+          .rag-row-2, .rag-row-3 { grid-template-columns:1fr; }
+          .rag-row-2::before, .rag-row-3::before { display:none; }
+        }
+        .rag-stage-card { display:flex; flex-direction:column; align-items:center; background:#F8FAFC; border:1px solid #E2E8F0; border-radius:12px; padding:12px 10px 14px; width:100%; }
+        .rag-stage-pill { padding:5px 14px; border-radius:8px; font-size:11.5px; font-weight:800; letter-spacing:0.03em; text-align:center; box-shadow:0 1px 2px rgba(15,23,42,0.06); }
+        .rag-stage-branch-line { width:2px; height:12px; background:#CBD5E1; }
+        .rag-nodes-row { display:flex; flex-wrap:wrap; justify-content:center; gap:8px; width:100%; padding-top:6px; border-top:1.5px solid #CBD5E1; }
+        .rag-node { position:relative; display:flex; flex-direction:column; align-items:center; gap:4px; min-width:74px; max-width:112px; padding:8px 8px; border-radius:10px; border:1.5px solid #E2E8F0; background:#FFFFFF; cursor:pointer; transition:all 0.16s ease; }
+        .rag-node-active { border-color:#CBD5E1; box-shadow:0 2px 6px rgba(15,23,42,0.06); }
+        .rag-node-active:hover { border-color:#EE4D2D; transform:translateY(-2px); box-shadow:0 4px 12px rgba(238,77,45,0.14); }
+        .rag-node-selected { border-color:#EE4D2D !important; background:#FFF8F6 !important; box-shadow:0 0 0 3px rgba(238,77,45,0.18) !important; }
+        .rag-node-dim { opacity:0.27; filter:grayscale(1); border-style:dashed; background:#F8FAFC; }
+        .rag-node-dim:hover { opacity:0.65; filter:grayscale(0.3); }
+        .rag-node-icon { width:34px; height:34px; border-radius:9px; display:flex; align-items:center; justify-content:center; }
+        .rag-node-label { font-size:11.5px; font-weight:700; color:#0F172A; text-align:center; line-height:1.25; }
+        .rag-node-sub { font-size:9.5px; color:#64748B; text-align:center; line-height:1.1; }
+        .rag-node-dot { position:absolute; top:5px; right:5px; width:7px; height:7px; border-radius:999px; background:#10B981; box-shadow:0 0 0 2px #ECFDF5; }
+        .rag-inspector { background:#FFFFFF; border:1px solid #E2E8F0; border-radius:12px; padding:14px 16px; display:flex; justify-content:space-between; align-items:flex-start; gap:14px; flex-wrap:wrap; }
+      </style>
+
+      <div class="rag-page">
+        <div class="page-header" style="flex-wrap:wrap;gap:12px;">
+          <div class="page-header-left">
+            <div class="page-title">${icon('brain', 'lg')} <span>Kiểm soát Kiến trúc RAG Chatbot</span></div>
+            <div class="page-sub">Bản đồ 8 tầng RAG Pipeline của NetViet HR AI — làm nổi bật tech stack đang chạy thực tế và làm mờ các công nghệ chưa sử dụng</div>
+          </div>
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+            <button type="button" id="btn-rag-toggle-filter" class="btn-secondary btn-sm" style="display:inline-flex;align-items:center;gap:6px;">
+              ${icon('filter', 'xs')} <span>${onlyActive ? 'Hiện tất cả (Làm mờ stack chưa dùng)' : 'Chỉ hiện stack đang dùng'}</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="rag-kpi-grid">
+          <div class="stat-card" style="--stat-color:#10B981;--stat-bg:#ECFDF5;padding:13px 14px;">
+            <div class="stat-val" style="font-size:20px;font-variant-numeric:tabular-nums;">${activeCount} / ${allItems.length}</div>
+            <div class="stat-label">Tech Stack đang kích hoạt</div>
+          </div>
+          <div class="stat-card" style="--stat-color:#EE4D2D;--stat-bg:#FFF3F0;padding:13px 14px;">
+            <div class="stat-val" style="font-size:18px;">Gemini + Llama</div>
+            <div class="stat-label">Lớp Generation (LLM)</div>
+          </div>
+          <div class="stat-card" style="--stat-color:#2563EB;--stat-bg:#EFF6FF;padding:13px 14px;">
+            <div class="stat-val" style="font-size:18px;">Hybrid + BM25</div>
+            <div class="stat-label">Lớp Retrieval &amp; Ranking</div>
+          </div>
+          <div class="stat-card" style="--stat-color:#059669;--stat-bg:#D1FAE5;padding:13px 14px;">
+            <div class="stat-val" style="font-size:18px;">RBAC + Grounding</div>
+            <div class="stat-label">Guardrails chống ảo giác</div>
+          </div>
+        </div>
+
+        <!-- SELECTED NODE INSPECTOR -->
+        ${selectedItem ? `
+          <div class="rag-inspector">
+            <div style="display:flex;align-items:flex-start;gap:12px;flex:1;min-width:260px;">
+              <span class="rag-node-icon" style="width:40px;height:40px;flex-shrink:0;color:${selectedItem.active ? selectedItem.color : '#64748B'};background:${selectedItem.active ? selectedItem.color + '14' : '#F1F5F9'};">
+                ${nodeIconHtml(selectedItem)}
+              </span>
+              <div>
+                <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:4px;">
+                  <strong style="font-size:14.5px;color:#0F172A;">${esc(selectedItem.label)}</strong>
+                  ${selectedItem.active
+                    ? `<span style="padding:2px 8px;border-radius:999px;background:#ECFDF5;color:#047857;border:1px solid #A7F3D0;font-size:11px;font-weight:700;">Đang hoạt động${selectedItem.badge ? ` · ${esc(selectedItem.badge)}` : ''}</span>`
+                    : `<span style="padding:2px 8px;border-radius:999px;background:#F1F5F9;color:#64748B;border:1px solid #E2E8F0;font-size:11px;font-weight:600;">Không sử dụng (Đã làm mờ)</span>`}
+                </div>
+                <div style="font-size:12.5px;color:#334155;line-height:1.5;">${esc(selectedItem.desc || '')}</div>
+                ${selectedItem.file ? `<div style="margin-top:4px;font-size:11.5px;color:#64748B;font-family:monospace;">Module: ${esc(selectedItem.file)}</div>` : ''}
+              </div>
+            </div>
+          </div>
+        ` : ''}
+
+        <!-- 8-STAGE RAG PIPELINE ARCHITECTURE TREE -->
+        <div class="rag-canvas">
+          <div class="rag-title-main">RAG Pipeline Architecture — NetViet HR AI</div>
+          <div class="rag-root-goal">
+            ${icon('user', 'sm')} <span>User Goal (Câu hỏi Nhân sự / Ban Giám Đốc)</span>
+          </div>
+          <div class="rag-vline"></div>
+
+          <!-- ROW 1: STAGE 1 & STAGE 2 -->
+          <div class="rag-row-2">
+            ${renderStageBox(RAG_STAGES[0])}
+            ${renderStageBox(RAG_STAGES[1])}
+          </div>
+          <div class="rag-vline"></div>
+
+          <!-- ROW 2: STAGE 3, 4, 5 -->
+          <div class="rag-row-3">
+            ${renderStageBox(RAG_STAGES[2])}
+            ${renderStageBox(RAG_STAGES[3])}
+            ${renderStageBox(RAG_STAGES[4])}
+          </div>
+          <div class="rag-vline"></div>
+
+          <!-- ROW 3: STAGE 6 GENERATION -->
+          <div class="rag-row-1">
+            ${renderStageBox(RAG_STAGES[5])}
+          </div>
+          <div class="rag-vline"></div>
+
+          <!-- ROW 4: STAGE 7 EVALS & GUARDRAILS -->
+          <div class="rag-row-1">
+            ${renderStageBox(RAG_STAGES[6])}
+          </div>
+          <div class="rag-vline"></div>
+
+          <!-- ROW 5: STAGE 8 DEPLOYMENT -->
+          <div class="rag-row-1">
+            ${renderStageBox(RAG_STAGES[7])}
+          </div>
+        </div>
+      </div>
+    `;
+
+    el.querySelector('#btn-rag-toggle-filter')?.addEventListener('click', () => {
+      onlyActive = !onlyActive;
+      renderTree();
+    });
+
+    el.querySelectorAll('.rag-node').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const found = allItems.find(i => i.id === btn.dataset.nodeId);
+        if (found) {
+          selectedItem = found;
+          renderTree();
+        }
+      });
+    });
+  }
+
+  renderTree();
+}
+
+export const renderRagControl = render;
