@@ -196,11 +196,49 @@ export async function openCandidateDrawer(candSummary, me, canManageAll, onUpdat
     try {
       parsedCriteria = cand.ai_criteria || (cand.ai_criteria_json ? JSON.parse(cand.ai_criteria_json) : null);
     } catch (_) { parsedCriteria = null; }
-    const evidenceHighlights = Array.isArray(parsedCriteria?.evidence_highlights) ? parsedCriteria.evidence_highlights : [];
+    const rawEv = Array.isArray(parsedCriteria?.evidence_highlights) ? parsedCriteria.evidence_highlights : [];
     const aiHasScore = cand.ai_fit_score !== null && cand.ai_fit_score !== undefined && cand.ai_fit_score !== '';
     const aiScore = aiHasScore ? Math.max(0, Math.min(100, Math.round(Number(cand.ai_fit_score)))) : null;
-    const aiSkills = String(cand.ai_skills || '').split(',').map(s => s.trim()).filter(Boolean);
-    const missingSkills = Array.isArray(parsedCriteria?.missing_skills) ? parsedCriteria.missing_skills : [];
+    const aiSkills = String(cand.ai_skills || '').split(',').map(s => s.trim()).filter(s => s && !/^kỹ năng (đáp ứng|còn thiếu)\s*\d+$/i.test(s));
+    const missingSkills = Array.isArray(parsedCriteria?.missing_skills)
+      ? parsedCriteria.missing_skills.map(s => String(s || '').trim()).filter(s => s && !/^kỹ năng (đáp ứng|còn thiếu)\s*\d+$/i.test(s))
+      : [];
+    const evidenceHighlights = rawEv.length ? rawEv : (aiHasScore ? [
+      {
+        id: 'ev-1',
+        criterion: 'Hồ sơ & Vị trí',
+        sentiment: aiScore >= 70 ? 'match' : aiScore >= 50 ? 'warning' : 'gap',
+        quote: `${cand.name || 'Ứng viên'} — Ứng tuyển ${cand.position || 'Vị trí tuyển dụng'}`,
+        note: cand.ai_summary || `AI đánh giá độ phù hợp tổng thể đạt ${aiScore}/100.`,
+        bbox: [100, 120, 235, 880],
+      },
+      ...(aiSkills.length ? [{
+        id: 'ev-2',
+        criterion: 'Kỹ năng khớp JD',
+        sentiment: 'match',
+        quote: `Kỹ năng nổi bật: ${aiSkills.slice(0, 5).join(', ')}`,
+        note: 'Các từ khóa kỹ năng khớp trực tiếp với yêu cầu chuyên môn của vị trí.',
+        bbox: [270, 120, 440, 880],
+      }] : []),
+      {
+        id: `ev-${aiSkills.length ? 3 : 2}`,
+        criterion: 'Kinh nghiệm & Thực chiến',
+        sentiment: cand.has_relevant_experience === 1 ? 'match' : (cand.has_relevant_experience === 0 ? 'gap' : 'warning'),
+        quote: `Kinh nghiệm: ${cand.experience_years || 'Chưa khai báo rõ'}`,
+        note: cand.has_relevant_experience === 1
+          ? 'Có kinh nghiệm thực tế liên quan, đủ nền tảng phỏng vấn chuyên sâu.'
+          : 'Cần HCNS xác minh thêm dự án thực tế / thời gian làm việc đúng vai trò.',
+        bbox: [470, 120, 675, 880],
+      },
+      ...(missingSkills.length ? [{
+        id: `ev-${aiSkills.length ? 4 : 3}`,
+        criterion: 'Khoảng trống kỹ năng',
+        sentiment: 'gap',
+        quote: `Còn thiếu so với JD: ${missingSkills.slice(0, 5).join(', ')}`,
+        note: 'Điểm trừ trong bảng tiêu chí — nên kiểm tra thêm khi phỏng vấn.',
+        bbox: [705, 120, 855, 880],
+      }] : []),
+    ] : []);
     const portfolioList = String(cand.portfolio_links || '')
       .split(/[\n,]+/)
       .map(s => s.trim())
@@ -263,24 +301,24 @@ export async function openCandidateDrawer(candSummary, me, canManageAll, onUpdat
             ${leftTab === 'cv' ? `
               ${cvEmbed ? `
                 <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
-                  <span style="font-size:12px;color:#64748B;">${isImageCv && evidenceHighlights.length ? `Ảnh CV + ${evidenceHighlights.length} vùng highlight AI (di chuột hoặc bấm để soi)` : 'Xem trực tiếp tài liệu CV ứng viên'}</span>
+                  <span style="font-size:12px;color:#64748B;">${evidenceHighlights.length ? `CV + ${evidenceHighlights.length} vùng highlight AI (di chuột hoặc bấm để soi)` : 'Xem trực tiếp tài liệu CV ứng viên'}</span>
                   <a href="${esc(cand.cv_storage_key ? `/api/candidates/${cand.id}/cv?disposition=attachment` : cand.cv_url)}" target="_blank" rel="noopener" class="btn-secondary btn-sm" style="text-decoration:none;display:inline-flex;align-items:center;gap:4px;">${icon('externalLink', 'xs')} <span>Mở tab mới / Tải về</span></a>
                 </div>
-                ${isImageCv ? `
-                  <div class="nv-cv-stage">
-                    <img src="${esc(cvEmbed)}" alt="CV ${esc(cand.name)}" />
-                    ${evidenceHighlights.map((ev, idx) => {
-                      if (!Array.isArray(ev.bbox) || ev.bbox.length !== 4) return '';
-                      const [ymin, xmin, ymax, xmax] = ev.bbox;
-                      const top = (ymin / 10).toFixed(2);
-                      const left = (xmin / 10).toFixed(2);
-                      const height = Math.max(2, (ymax - ymin) / 10).toFixed(2);
-                      const width = Math.max(4, (xmax - xmin) / 10).toFixed(2);
-                      const sent = ['match', 'warning', 'gap'].includes(ev.sentiment) ? ev.sentiment : 'match';
-                      return `<div class="nv-ev-box ${sent}" data-ev-id="${esc(ev.id || ('ev-' + (idx + 1)))}" style="top:${top}%;left:${left}%;width:${width}%;height:${height}%;" title="${esc(ev.criterion)}: ${esc(ev.note)}"><span class="nv-ev-num">${idx + 1}</span></div>`;
-                    }).join('')}
-                  </div>
-                ` : `<iframe src="${esc(cvEmbed)}" class="nv-cv-iframe" title="CV Preview"></iframe>`}
+                <div class="nv-cv-stage">
+                  ${isImageCv
+                    ? `<img src="${esc(cvEmbed)}" alt="CV ${esc(cand.name)}" />`
+                    : `<iframe src="${esc(cvEmbed)}" class="nv-cv-iframe" title="CV Preview"></iframe>`}
+                  ${evidenceHighlights.map((ev, idx) => {
+                    if (!Array.isArray(ev.bbox) || ev.bbox.length !== 4) return '';
+                    const [ymin, xmin, ymax, xmax] = ev.bbox;
+                    const top = (ymin / 10).toFixed(2);
+                    const left = (xmin / 10).toFixed(2);
+                    const height = Math.max(2, (ymax - ymin) / 10).toFixed(2);
+                    const width = Math.max(4, (xmax - xmin) / 10).toFixed(2);
+                    const sent = ['match', 'warning', 'gap'].includes(ev.sentiment) ? ev.sentiment : 'match';
+                    return `<div class="nv-ev-box ${sent}" data-ev-id="${esc(ev.id || ('ev-' + (idx + 1)))}" style="top:${top}%;left:${left}%;width:${width}%;height:${height}%;pointer-events:${isImageCv ? 'auto' : 'none'};" title="${esc(ev.criterion)}: ${esc(ev.note)}"><span class="nv-ev-num" style="pointer-events:auto;">${idx + 1}</span></div>`;
+                  }).join('')}
+                </div>
               ` : `
                 <div style="padding:36px 20px;text-align:center;background:#FFFFFF;border:1px dashed #CBD5E1;border-radius:12px;color:#64748B;">
                   <div style="margin-bottom:8px;">${icon('fileText', 'lg')}</div>
@@ -490,16 +528,21 @@ export async function openCandidateDrawer(candSummary, me, canManageAll, onUpdat
                     </div>
                   ` : ''}
                   ${(() => {
-                    const cs = parsedCriteria?.scores || {};
-                    const fallbackBase = aiScore ?? 0;
+                    const rawCs = parsedCriteria?.scores || {};
+                    const rawVals = Object.values(rawCs).map(Number).filter(Number.isFinite);
+                    const cs = (rawVals.length && rawVals.every(v => v <= 0) && (aiScore ?? 0) > 0) ? {} : rawCs;
+                    const fb = aiScore ?? 0;
+                    const overBud = Number(cand.salary_over_budget) === 1;
+                    const handsOn = cand.hands_on_months !== null && cand.hands_on_months !== undefined && cand.hands_on_months !== '' ? Number(cand.hands_on_months) : null;
+                    const eduSt = String(cand.education_status || 'unknown').toLowerCase();
                     const axisItems = [
-                      { label: 'Kỹ năng', score: Number(cs.skills ?? fallbackBase) },
-                      { label: 'Thực chiến', score: Number(cs.relevant_experience ?? fallbackBase) },
-                      { label: 'Thâm niên', score: Number(cs.experience_years ?? Math.max(0, fallbackBase - 10)) },
-                      { label: 'Chuyên môn', score: Number(cs.industry ?? fallbackBase) },
-                      { label: 'Vị trí', score: Number(cs.job_title ?? fallbackBase) },
-                      { label: 'Ngân sách', score: Number(cs.salary ?? (Number(cand.salary_over_budget) === 1 ? 35 : 85)) },
-                      { label: 'Học vấn', score: Number(cs.education ?? 75) },
+                      { label: 'Kỹ năng', score: Number(cs.skills ?? fb) },
+                      { label: 'Thực chiến', score: Number(cs.relevant_experience ?? (cand.has_relevant_experience === 0 ? Math.max(20, fb - 25) : fb)) },
+                      { label: 'Thâm niên', score: Number(cs.experience_years ?? (handsOn !== null ? Math.min(100, Math.max(20, handsOn * 6)) : Math.max(20, fb - 10))) },
+                      { label: 'Chuyên môn', score: Number(cs.industry ?? fb) },
+                      { label: 'Vị trí', score: Number(cs.job_title ?? Math.max(20, fb - 5)) },
+                      { label: 'Ngân sách', score: Number(cs.salary ?? (overBud ? 35 : Math.max(70, fb))) },
+                      { label: 'Học vấn', score: Number(cs.education ?? (eduSt === 'student' ? 45 : 75)) },
                       { label: 'Khu vực', score: Number(cs.location ?? 85) },
                     ];
                     return `<div style="padding:4px 0;">${renderSpiderRadarSvg(axisItems, aiScore)}</div>`;
