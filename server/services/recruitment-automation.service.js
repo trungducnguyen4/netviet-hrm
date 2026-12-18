@@ -1474,16 +1474,18 @@ export async function scoreCandidateWithGemini(env, candidate, jobOpening = null
     };
   }).filter(h => h.quote || h.note);
 
+  const critVals = Object.values(rawCrit || {}).map(Number).filter(Number.isFinite);
+  const effCrit = (critVals.length && critVals.every(v => v <= 0) && fitScore > 0) ? {} : rawCrit;
   const aiCriteriaObj = {
     scores: {
-      location: clampScore(rawCrit.location, 85),
-      salary: clampScore(rawCrit.salary, budgetEval.overBudget ? 35 : 90),
-      industry: clampScore(rawCrit.industry, fitScore),
-      job_title: clampScore(rawCrit.job_title, fitScore),
-      experience_years: clampScore(rawCrit.experience_years, handsOnMonths !== null ? Math.min(100, handsOnMonths * 6) : Math.max(20, fitScore - 10)),
-      relevant_experience: clampScore(rawCrit.relevant_experience, hasRelevantExp === 1 ? Math.max(65, fitScore) : (hasRelevantExp === 0 ? 25 : fitScore)),
-      education: clampScore(rawCrit.education, eduStatus === 'graduated' ? 90 : eduStatus === 'fresh_grad' ? 75 : eduStatus === 'student' ? 45 : 70),
-      skills: clampScore(rawCrit.skills, fitScore),
+      location: clampScore(effCrit.location, 85),
+      salary: clampScore(effCrit.salary, budgetEval.overBudget ? 35 : 90),
+      industry: clampScore(effCrit.industry, fitScore),
+      job_title: clampScore(effCrit.job_title, fitScore),
+      experience_years: clampScore(effCrit.experience_years, handsOnMonths !== null ? Math.min(100, handsOnMonths * 6) : Math.max(20, fitScore - 10)),
+      relevant_experience: clampScore(effCrit.relevant_experience, hasRelevantExp === 1 ? Math.max(65, fitScore) : (hasRelevantExp === 0 ? 25 : fitScore)),
+      education: clampScore(effCrit.education, eduStatus === 'graduated' ? 90 : eduStatus === 'fresh_grad' ? 75 : eduStatus === 'student' ? 45 : 70),
+      skills: clampScore(effCrit.skills, fitScore),
     },
     missing_skills: missingSkills,
     evidence_highlights: evidenceHighlights,
