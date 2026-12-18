@@ -1,7 +1,7 @@
 // ════════════════════════════════════════════════════════════════════════════
 //  Internal Recruitment Module (#/recruitment) — ATS + Public Jobs + Gmail/n8n
 // ════════════════════════════════════════════════════════════════════════════
-import { api } from '../api.js?v=20261209-recruitment-v1';
+import { api, getToken } from '../api.js?v=20261209-recruitment-v1';
 import { EventBus } from '../event-bus.js';
 import {
   esc, toast, openModal, closeModal, loadingHTML, emptyHTML,
@@ -1744,6 +1744,161 @@ function buildAiMatchingRadarSVG(overallScore, axisItems) {
   `;
 }
 
+const normalizePdfHighlightText = (value) => String(value || '')
+  .normalize('NFKC')
+  .replace(/\s+/g, ' ')
+  .trim()
+  .toLocaleLowerCase('vi');
+
+async function renderPdfCvHighlights(containerId, cvHref, evidenceHighlights, candName) {
+  const container = document.getElementById(containerId);
+  if (!container || !cvHref) return false;
+
+  try {
+    const headers = {};
+    if (getToken()) headers['X-Auth-Token'] = getToken();
+    const response = await fetch(cvHref, { headers, credentials: 'same-origin' });
+    if (!response.ok) throw new Error(`Không thể tải PDF CV (HTTP ${response.status})`);
+
+    const pdfjs = await import('/src/vendor/pdfjs/pdf.mjs');
+    pdfjs.GlobalWorkerOptions.workerSrc = '/src/vendor/pdfjs/pdf.worker.mjs';
+    const data = new Uint8Array(await response.arrayBuffer());
+    const loadingTask = pdfjs.getDocument({
+      data,
+      cMapUrl: '/src/vendor/pdfjs/cmaps/',
+      cMapPacked: true,
+      standardFontDataUrl: '/src/vendor/pdfjs/standard_fonts/',
+    });
+    const pdf = await loadingTask.promise;
+
+    container.innerHTML = `
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px;font-size:11.5px;color:#64748B;">
+        <span>${esc(candName)} · ${pdf.numPages} trang</span>
+        <span>Highlight trích dẫn trực tiếp trên PDF</span>
+      </div>
+      <div id="ai-pdf-pages" style="display:flex;flex-direction:column;align-items:center;gap:10px;"></div>
+    `;
+    const pagesContainer = container.querySelector('#ai-pdf-pages');
+
+    let textMatches = 0;
+    for (let pageNumber = 1; pageNumber <= pdf.numPages; pageNumber++) {
+      const page = await pdf.getPage(pageNumber);
+      const baseViewport = page.getViewport({ scale: 1 });
+      const scale = Math.min(1.45, 620 / baseViewport.width);
+      const viewport = page.getViewport({ scale });
+      const pageWrap = document.createElement('div');
+      pageWrap.style.cssText = `position:relative;width:${viewport.width}px;height:${viewport.height}px;background:#fff;border:1px solid #CBD5E1;border-radius:6px;box-shadow:0 2px 8px rgba(15,23,42,0.08);overflow:hidden;`;
+      pageWrap.dataset.pdfPage = String(pageNumber);
+
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.ceil(viewport.width * (globalThis.devicePixelRatio || 1));
+      canvas.height = Math.ceil(viewport.height * (globalThis.devicePixelRatio || 1));
+      canvas.style.cssText = `width:${viewport.width}px;height:${viewport.height}px;display:block;`;
+      const context = canvas.getContext('2d', { alpha: false });
+      context.setTransform((globalThis.devicePixelRatio || 1), 0, 0, (globalThis.devicePixelRatio || 1), 0, 0);
+      await page.render({ canvasContext: context, viewport }).promise;
+      pageWrap.appendChild(canvas);
+
+      const textContent = await page.getTextContent();
+      const items = (textContent.items || []).filter(item => typeof item.str === 'string');
+
+      for (const highlight of evidenceHighlights) {
+        const quote = normalizePdfHighlightText(highlight.quote);
+        if (!quote) continue;
+        let matchedItems = items.filter(item => normalizePdfHighlightText(item.str).includes(quote));
+
+        if (!matchedItems.length && quote.length >= 12) {
+          let combined = '';
+          const itemRanges = [];
+          items.forEach((item, index) => {
+            const before = combined.length;
+            combined += (combined ? ' ' : '') + normalizePdfHighlightText(item.str);
+            itemRanges[index] = [before, combined.length];
+          });
+          const matchStart = combined.indexOf(quote);
+          if (matchStart >= 0) {
+            const matchEnd = matchStart + quote.length;
+            matchedItems = items.filter((_, index) => {
+              const [start, end] = itemRanges[index];
+              return end >= matchStart && start <= matchEnd;
+            });
+          }
+        }
+
+        const st = ['gap', 'warning'].includes(highlight.sentiment)
+          ? (highlight.sentiment === 'gap'
+            ? { bg: 'rgba(239,68,68,0.28)', border: '#EF4444' }
+            : { bg: 'rgba(245,158,11,0.28)', border: '#F59E0B' })
+          : { bg: 'rgba(16,185,129,0.24)', border: '#10B981' };
+
+        matchedItems.forEach(item => {
+          const tx = pdfjs.Util.transform(viewport.transform, item.transform);
+          const itemHeight = Math.max(6, Math.abs(tx[3]) || item.height || 10);
+          const itemWidth = Math.max(8, item.width || 20);
+          const p1 = viewport.convertToViewportPoint(tx[4], tx[5]);
+          const p2 = viewport.convertToViewportPoint(tx[4] + itemWidth, tx[5] + itemHeight);
+          const left = Math.min(p1[0], p2[0]);
+          const top = Math.min(p1[1], p2[1]);
+          const width = Math.abs(p2[0] - p1[0]);
+          const height = Math.abs(p2[1] - p1[1]);
+          const overlay = document.createElement('div');
+          overlay.className = 'ai-pdf-highlight';
+          overlay.dataset.evId = highlight.id;
+          overlay.title = `${highlight.criterion}: ${highlight.note || highlight.quote}`;
+          overlay.style.cssText = `position:absolute;left:${left.toFixed(2)}px;top:${top.toFixed(2)}px;width:${width.toFixed(2)}px;height:${height.toFixed(2)}px;background:${st.bg};border-bottom:2px solid ${st.border};border-radius:2px;cursor:pointer;pointer-events:auto;z-index:5;`;
+          overlay.addEventListener('mouseenter', () => {
+            document.querySelectorAll('.ai-pdf-highlight, .ai-ev-card').forEach(el => el.classList.toggle('active', el.dataset.evId === highlight.id));
+          });
+          overlay.addEventListener('click', () => {
+            document.querySelector(`.ai-ev-card[data-ev-id="${highlight.id}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+          });
+          pageWrap.appendChild(overlay);
+          textMatches++;
+        });
+      }
+
+      if (pageNumber === 1) {
+        evidenceHighlights.forEach((highlight, index) => {
+          if (!Array.isArray(highlight.bbox) || highlight.bbox.length !== 4) return;
+          if (pageWrap.querySelector(`.ai-pdf-highlight[data-ev-id="${highlight.id}"]`)) return;
+          const [ymin, xmin, ymax, xmax] = highlight.bbox.map(Number);
+          if (![ymin, xmin, ymax, xmax].every(Number.isFinite)) return;
+          const left = xmin / 10;
+          const top = ymin / 10;
+          const width = Math.max(4, xmax / 10 - left);
+          const height = Math.max(2, ymax / 10 - top);
+          const st = highlight.sentiment === 'gap'
+            ? { bg: 'rgba(239,68,68,0.18)', border: '#EF4444' }
+            : highlight.sentiment === 'warning'
+              ? { bg: 'rgba(245,158,11,0.18)', border: '#F59E0B' }
+              : { bg: 'rgba(16,185,129,0.18)', border: '#10B981' };
+          const overlay = document.createElement('div');
+          overlay.className = 'ai-pdf-highlight';
+          overlay.dataset.evId = highlight.id;
+          overlay.title = `${highlight.criterion}: ${highlight.note || highlight.quote}`;
+          overlay.style.cssText = `position:absolute;left:${left}%;top:${top}%;width:${width}%;height:${height}%;background:${st.bg};border-bottom:2px solid ${st.border};border-radius:2px;cursor:pointer;z-index:5;`;
+          pageWrap.appendChild(overlay);
+          textMatches++;
+        });
+      }
+
+      pagesContainer.appendChild(pageWrap);
+    }
+
+    return true;
+  } catch (err) {
+    container.innerHTML = `
+      <div style="display:flex;flex-direction:column;gap:8px;">
+        <div style="padding:8px 10px;border-radius:8px;background:#FEF2F2;border:1px solid #FECACA;color:#991B1B;font-size:11.5px;line-height:1.45;">
+          Không thể dựng highlight trực tiếp trên PDF: ${esc(err.message || 'Lỗi không xác định')}
+        </div>
+        <iframe src="${esc(cvHref)}" style="width:100%;height:440px;border:1px solid #E2E8F0;border-radius:6px;background:#fff;" title="CV ${esc(candName)}"></iframe>
+      </div>
+    `;
+    return false;
+  }
+}
+
 function openAiEvaluationModal(cand, onRescored) {
   const score = Number(cand.ai_fit_score ?? 0);
   const skills = String(cand.ai_skills || '').split(',').map(s => s.trim()).filter(Boolean);
@@ -1777,6 +1932,12 @@ function openAiEvaluationModal(cand, onRescored) {
     cvHref && (
       String(cand.cv_content_type || '').toLowerCase().startsWith('image/') ||
       /\.(png|jpg|jpeg|webp)$/i.test(String(cand.cv_original_filename || cand.cv_url || ''))
+    )
+  );
+  const isPdfCv = Boolean(
+    cvHref && (
+      String(cand.cv_content_type || '').toLowerCase() === 'application/pdf' ||
+      /\.pdf(?:$|[?#])/i.test(String(cand.cv_original_filename || cand.cv_url || ''))
     )
   );
   const sentimentStyle = (sent) => {
@@ -1813,6 +1974,8 @@ function openAiEvaluationModal(cand, onRescored) {
       .ai-ev-num { position:absolute; top:-9px; left:-9px; width:18px; height:18px; border-radius:9999px; color:#fff; font-size:10px; font-weight:800; display:inline-flex; align-items:center; justify-content:center; box-shadow:0 1px 4px rgba(15,23,42,0.25); }
       .ai-ev-card { padding:10px 12px; border-radius:9px; border:1px solid #E2E8F0; background:#fff; cursor:pointer; transition:border-color 0.15s, background 0.15s, box-shadow 0.15s; }
       .ai-ev-card:hover, .ai-ev-card.active { border-color:#94A3B8; background:#F8FAFC; box-shadow:0 0 0 2px rgba(148,163,184,0.16); }
+      .ai-pdf-highlight { transition:filter 0.12s ease, outline 0.12s ease; }
+      .ai-pdf-highlight:hover, .ai-pdf-highlight.active { filter:saturate(1.35); outline:2px solid #0F172A; outline-offset:1px; z-index:12 !important; }
       .ai-text-highlight { border-radius:4px; box-decoration-break:clone; -webkit-box-decoration-break:clone; padding:1px 3px; }
       .ai-modal-tab { height:32px; padding:0 12px; border-radius:7px; border:1px solid transparent; background:transparent; color:#475569; font-size:12.5px; font-weight:600; cursor:pointer; display:inline-flex; align-items:center; gap:6px; transition:all 0.12s; }
       .ai-modal-tab.active { background:#FFFFFF; color:#0F172A; border-color:#E2E8F0; box-shadow:0 1px 2px rgba(15,23,42,0.06); }
@@ -1922,12 +2085,11 @@ function openAiEvaluationModal(cand, onRescored) {
                        `;
                      }).join('')}
                    </div>`
-                : `<div style="display:flex;flex-direction:column;gap:8px;">
-                     <div style="padding:8px 10px;border-radius:8px;background:#FFFBEB;border:1px solid #FDE68A;color:#92400E;font-size:11.5px;line-height:1.45;">
-                       CV dạng PDF không thể chồng vùng highlight chính xác trong trình xem nhúng. Vùng bằng chứng vẫn được hiển thị ở cột bên phải.
-                     </div>
-                     <iframe src="${esc(cvHref)}" style="width:100%;height:440px;border:1px solid #E2E8F0;border-radius:6px;background:#fff;" title="CV ${esc(cand.name)}"></iframe>
-                   </div>`)
+                : (isPdfCv
+                  ? `<div id="ai-pdf-cv-stage" style="width:100%;max-height:470px;overflow:auto;border:1px solid #E2E8F0;border-radius:10px;background:#F1F5F9;padding:10px;">
+                       <div style="padding:24px 12px;text-align:center;color:#64748B;font-size:12.5px;">Đang dựng PDF và highlight bằng chứng...</div>
+                     </div>`
+                  : `<iframe src="${esc(cvHref)}" style="width:100%;height:440px;border:1px solid #E2E8F0;border-radius:6px;background:#fff;" title="CV ${esc(cand.name)}"></iframe>`))
               : `<div style="padding:36px 16px;text-align:center;color:#94A3B8;font-size:13px;">Ứng viên chưa đính kèm tệp CV để soi trực tiếp.</div>`}
           </div>
 
@@ -1935,7 +2097,7 @@ function openAiEvaluationModal(cand, onRescored) {
           <div style="display:flex;flex-direction:column;gap:8px;max-height:470px;overflow-y:auto;padding-right:2px;">
             <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding-bottom:6px;border-bottom:1px solid #E2E8F0;">
               <span style="font-size:11.5px;font-weight:700;color:#0F172A;text-transform:uppercase;letter-spacing:0.04em;">Dẫn chứng AI trích xuất từ CV</span>
-              <span style="font-size:11px;color:#64748B;">${isImageCv ? 'Di chuột / bấm để soi vị trí' : 'CV PDF — xem bằng chứng bên dưới'}</span>
+              <span style="font-size:11px;color:#64748B;">${isImageCv || isPdfCv ? 'Di chuột / bấm để soi vị trí trực tiếp trên CV' : 'Xem bằng chứng bên dưới'}</span>
             </div>
             <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:2px 0 4px;">
               <span style="display:inline-flex;align-items:center;gap:5px;font-size:10.5px;color:#475569;"><span style="width:10px;height:10px;border-radius:3px;background:#10B98133;border:1px solid #10B981;"></span>Khớp JD</span>
@@ -1979,6 +2141,11 @@ function openAiEvaluationModal(cand, onRescored) {
   `);
 
   document.getElementById('btn-close-ai-detail')?.addEventListener('click', closeModal);
+  if (isPdfCv) {
+    requestAnimationFrame(() => {
+      renderPdfCvHighlights('ai-pdf-cv-stage', cvHref, evidenceHighlights, cand.name);
+    });
+  }
 
   // Switch between Scorecard tab & Turnitin-style CV Evidence Highlighter tab
   document.querySelectorAll('.ai-modal-tab').forEach(tabBtn => {
@@ -1994,11 +2161,12 @@ function openAiEvaluationModal(cand, onRescored) {
 
   // Two-way synchronized highlighting between CV bounding boxes & Evidence cards
   const setActiveEvidence = (evId, scrollTarget = null) => {
-    document.querySelectorAll('.ai-ev-box, .ai-ev-card').forEach(el => {
+    document.querySelectorAll('.ai-ev-box, .ai-pdf-highlight, .ai-ev-card').forEach(el => {
       el.classList.toggle('active', el.dataset.evId === evId);
     });
     if (scrollTarget === 'box') {
-      document.querySelector(`.ai-ev-box[data-ev-id="${evId}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      (document.querySelector(`.ai-pdf-highlight[data-ev-id="${evId}"]`) ||
+        document.querySelector(`.ai-ev-box[data-ev-id="${evId}"]`))?.scrollIntoView({ behavior: 'smooth', block: 'center' });
     } else if (scrollTarget === 'card') {
       document.querySelector(`.ai-ev-card[data-ev-id="${evId}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     }
