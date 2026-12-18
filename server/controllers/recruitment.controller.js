@@ -732,6 +732,28 @@ export async function handleRecruitmentRoutes(request, env, me, path, url, { bro
   await ensureRecruitmentSchema(env);
   const fullAccess = canManageAllRecruitment(me);
 
+  // ── CLEAR ALL CANDIDATES (Admin / HR Test Reset) ─────────────────────────
+  if (path === '/api/candidates' && request.method === 'DELETE' && url.searchParams.get('all') === '1') {
+    if (!fullAccess) return json({ error: 'Chỉ Admin / HCNS / Ban Giám Đốc mới có quyền xóa toàn bộ hồ sơ CV' }, 403);
+    const countRow = await env.DB.prepare('SELECT COUNT(*) AS cnt FROM candidates').first().catch(() => ({ cnt: 0 }));
+    const deletedCount = Number(countRow?.cnt || 0);
+    await env.DB.prepare('DELETE FROM candidate_cv_files').run().catch(() => {});
+    await env.DB.prepare('DELETE FROM recruitment_delivery_logs').run().catch(() => {});
+    await env.DB.prepare('DELETE FROM candidates').run();
+    await recordAuditEvent(env, {
+      actor_id: me.id,
+      actor_name: me.full_name,
+      actor_role: me.role,
+      action: 'recruitment.candidates.clear_all',
+      module: 'recruitment',
+      entity_type: 'candidate',
+      entity_id: 'all',
+      summary: `Đã xóa toàn bộ ${deletedCount} hồ sơ CV ứng viên (Reset test)`,
+      metadata: { deleted_count: deletedCount },
+    }).catch(() => {});
+    return json({ ok: true, deleted: deletedCount });
+  }
+
   // ── CANDIDATES LIST ──────────────────────────────────────────────────────
   if (path === '/api/candidates' && request.method === 'GET') {
     // Auto-purge any candidates whose n8n Wait auto-reject schedule has elapsed

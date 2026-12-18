@@ -143,6 +143,7 @@ export async function renderRecruitment(el, me) {
         <button id="btn-copy-apply-link" class="btn-secondary btn-sm" type="button" style="display:inline-flex;align-items:center;gap:6px;">${icon('link', 'xs')} <span>Copy link ứng tuyển</span></button>
         <a href="#/apply" target="_blank" rel="noopener" class="btn-secondary btn-sm" style="text-decoration:none;display:inline-flex;align-items:center;gap:6px;">${icon('externalLink', 'xs')} <span>Xem trang nộp đơn</span></a>
         <button id="btn-bulk-cv-test" class="btn-secondary btn-sm" type="button" style="display:inline-flex;align-items:center;gap:6px;">${icon('upload', 'xs')} <span>Nhập hàng loạt CV</span></button>
+        ${canManageAll ? `<button id="btn-clear-all-cv" class="btn-secondary btn-sm" type="button" style="display:inline-flex;align-items:center;gap:6px;color:#B91C1C;border-color:#FECACA;background:#FEF2F2;" title="Xóa toàn bộ hồ sơ CV & lịch sử email để reset test">${icon('trash', 'xs')} <span>Xóa toàn bộ CV</span></button>` : ''}
         <button id="btn-new-cand" class="btn-primary btn-sm" type="button">${icon('plus', 'xs')} <span>Thêm ứng viên</span></button>
       </div>
     </div>
@@ -173,6 +174,26 @@ export async function renderRecruitment(el, me) {
       allCandidates = [];
       if (activeTab === 'candidates') loadCandidates(true);
     });
+  });
+
+  document.getElementById('btn-clear-all-cv')?.addEventListener('click', async () => {
+    const cnt = allCandidates.length;
+    if (!confirm(`Xác nhận XÓA TOÀN BỘ ${cnt || 'tất cả'} hồ sơ CV ứng viên và lịch sử gửi email để reset test?\n\nHành động này không thể hoàn tác!`)) return;
+    const btn = document.getElementById('btn-clear-all-cv');
+    if (btn) { btn.disabled = true; btn.textContent = 'Đang xóa...'; }
+    try {
+      const res = await api.clearAllCandidates();
+      toast(`Đã xóa toàn bộ ${res.deleted ?? cnt} hồ sơ CV ứng viên!`, 'success');
+      allCandidates = [];
+      if (activeTab === 'candidates') await loadCandidates(true);
+    } catch (err) {
+      toast(err.message || 'Lỗi khi xóa toàn bộ CV', 'error');
+    } finally {
+      if (btn) {
+        btn.disabled = false;
+        btn.innerHTML = `${icon('trash', 'xs')} <span>Xóa toàn bộ CV</span>`;
+      }
+    }
   });
 
   document.getElementById('btn-new-cand')?.addEventListener('click', () => {
@@ -351,7 +372,7 @@ export async function renderRecruitment(el, me) {
           .recruit-grid-table tbody tr.rc-row-auto-reject { background:#FEF2F2; }
           .recruit-grid-table tbody tr.rc-row-auto-reject:hover { background:#FEE2E2; }
           .recruit-grid-table tbody tr.rc-row-auto-reject td:first-child { box-shadow:inset 3px 0 0 #EF4444; }
-          .recruit-grid-table tbody td { padding:11px 10px; vertical-align:top; }
+          .recruit-grid-table tbody td { padding:8px 10px; vertical-align:middle; }
           .rc-badge { display:inline-flex; align-items:center; gap:4px; height:20px; padding:0 8px; border-radius:9999px; font-size:11px; font-weight:600; line-height:1; white-space:nowrap; border:1px solid transparent; }
           .rc-badge .app-icon { width:12px; height:12px; flex-shrink:0; }
           .rc-badge-outline { background:#FFFFFF; color:#334155; border-color:#E2E8F0; }
@@ -395,11 +416,11 @@ export async function renderRecruitment(el, me) {
             <table class="recruit-grid-table">
               <thead>
                 <tr>
-                  <th style="width:23%;">Ứng viên</th>
-                  <th style="width:20%;">Vị trí &amp; CV</th>
-                  <th style="width:24%;">AI Gemini &amp; Ngân sách</th>
+                  <th style="width:26%;">Ứng viên</th>
+                  <th style="width:22%;">Vị trí &amp; CV</th>
+                  <th style="width:18%;">Điểm AI (/100)</th>
                   <th style="width:14%;">Trạng thái &amp; Gmail</th>
-                  <th style="width:10%;">Ngày nộp / PV</th>
+                  <th style="width:11%;">Ngày nộp / PV</th>
                   <th style="width:9%;text-align:right;">Thao tác</th>
                 </tr>
               </thead>
@@ -463,16 +484,28 @@ export async function renderRecruitment(el, me) {
                         </div>
                       </td>
                       <td>
-                        <div style="display:flex;flex-direction:column;align-items:flex-start;gap:5px;">
-                          <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;">
-                            ${aiStatusHTML}
+                        ${aiHasScore ? (() => {
+                          const sc = Math.max(0, Math.min(100, Math.round(Number(c.ai_fit_score))));
+                          const barColor = sc >= 75 ? '#10B981' : sc >= 55 ? '#F59E0B' : '#EF4444';
+                          const textColor = sc >= 75 ? '#047857' : sc >= 55 ? '#B45309' : '#B91C1C';
+                          return `
+                            <button type="button" class="btn-view-ai-detail" data-id="${c.id}" title="Bấm để mở Đánh giá AI & Soi CV trong bảng Xử lý" style="width:100%;max-width:155px;background:transparent;border:none;padding:0;text-align:left;cursor:pointer;display:flex;flex-direction:column;gap:4px;">
+                              <div style="display:flex;align-items:baseline;justify-content:space-between;gap:6px;">
+                                <span style="font-size:13px;font-weight:700;color:${textColor};font-variant-numeric:tabular-nums;">${sc}%<span style="font-size:11px;font-weight:500;color:#94A3B8;"> /100</span></span>
+                                <span style="font-size:10.5px;font-weight:600;color:${textColor};white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:84px;">${esc(c.ai_recommendation || (sc >= 75 ? 'Phù hợp' : sc >= 55 ? 'Cân nhắc' : 'Chưa đạt'))}</span>
+                              </div>
+                              <div style="width:100%;height:6px;border-radius:999px;background:#F1F5F9;overflow:hidden;">
+                                <div style="width:${sc}%;height:100%;border-radius:999px;background:${barColor};transition:width .25s ease;"></div>
+                              </div>
+                            </button>
+                          `;
+                        })() : `
+                          <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                            ${aiHasError
+                              ? `<span class="rc-badge rc-badge-danger">${icon('triangleAlert', 'xs')} <span>Lỗi AI</span></span> <button type="button" class="rc-btn-outline-xs btn-ai-score" data-id="${c.id}">Thử lại</button>`
+                              : `<span style="font-size:11.5px;color:#94A3B8;">Chưa chấm</span> <button type="button" class="rc-btn-outline-xs btn-ai-score" data-id="${c.id}">${icon('sparkles', 'xs')} <span>Chấm AI</span></button>`}
                           </div>
-                          ${shortlistMetaHTML(c)}
-                          ${budgetLineHTML}
-                          ${aiHasError ? `<div style="font-size:11px;line-height:1.4;color:#B91C1C;background:#FEF2F2;border:1px solid #FECACA;border-radius:6px;padding:4px 7px;max-width:210px;word-break:break-word;" title="${esc(c.ai_score_error)}">${esc(c.ai_score_error || 'Lỗi kết nối Gemini AI')}</div>` : ''}
-                          ${c.alt_position_suggested ? `<div style="font-size:11.5px;color:#6D28D9;font-weight:500;">Gợi ý: ${esc(c.alt_position_suggested)}</div>` : ''}
-                          ${c.ai_summary ? `<div class="rc-ai-summary btn-view-ai-detail" data-id="${c.id}" title="Bấm để xem chi tiết đánh giá AI">${esc(c.ai_summary)}</div>` : ''}
-                        </div>
+                        `}
                       </td>
                       <td>
                         <div style="display:flex;flex-direction:column;align-items:flex-start;gap:6px;">
@@ -670,7 +703,7 @@ export async function renderRecruitment(el, me) {
                 toast(err.message || 'Lỗi giữ lại hồ sơ', 'error');
               }
             } else if (action === 'ai-detail') {
-              openAiEvaluationModal(cand, () => { allCandidates = []; loadCandidates(true); });
+              openCandidateDrawer(cand, me, canManageAll, () => { allCandidates = []; loadCandidates(true); }, { initialRightTab: 'ai' });
             } else if (action === 'ai-score') {
               runAiScore(cand.id);
             } else if (action === 'resend-mail') {
@@ -705,7 +738,7 @@ export async function renderRecruitment(el, me) {
         btn.addEventListener('click', () => {
           closeRowMenu();
           const cand = allCandidates.find(x => Number(x.id) === Number(btn.dataset.id));
-          if (cand) openAiEvaluationModal(cand, () => { allCandidates = []; loadCandidates(true); });
+          if (cand) openCandidateDrawer(cand, me, canManageAll, () => { allCandidates = []; loadCandidates(true); }, { initialRightTab: 'ai' });
         });
       });
 
