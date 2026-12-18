@@ -1428,12 +1428,91 @@ export async function scoreCandidateWithGemini(env, candidate, jobOpening = null
     return persistError(lastError || 'Chưa cấu hình GEMINI_API_KEY hợp lệ — vui lòng nhập khóa Gemini API ở tab Tự động hóa Gmail & n8n');
   }
 
-  const fitScore = Math.max(0, Math.min(100, Math.round(Number(parsed.fit_score ?? parsed.score ?? 0))));
-  const recommendation = String(parsed.recommendation || (fitScore >= 80 ? 'Phỏng vấn ngay' : fitScore >= 60 ? 'Cân nhắc' : 'Chưa phù hợp')).trim().slice(0, 80);
-  const summary = String(parsed.summary || '').trim().slice(0, 800);
-  const skillsStr = Array.isArray(parsed.skills)
-    ? parsed.skills.map(s => String(s || '').trim()).filter(Boolean).slice(0, 12).join(', ')
-    : String(parsed.skills || '').trim().slice(0, 300);
+  let fitScore = Math.max(0, Math.min(100, Math.round(Number(parsed.fit_score ?? parsed.score ?? 0))));
+  let recommendation = String(parsed.recommendation || (fitScore >= 80 ? 'Phỏng vấn ngay' : fitScore >= 60 ? 'Cân nhắc' : 'Chưa phù hợp')).trim().slice(0, 80);
+  let summary = String(parsed.summary || '').trim().slice(0, 800);
+  let rawSkillsList = Array.isArray(parsed.skills)
+    ? parsed.skills.map(s => String(s || '').trim()).filter(Boolean)
+    : String(parsed.skills || '').split(',').map(s => s.trim()).filter(Boolean);
+
+  // Anti-Hallucination Grounding: verify every claimed skill against real OCR text (or candidate notes)
+  const normText = (t) => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  const ocrRaw = String(options?.ocrText || '').trim();
+  const hasRealOcr = ocrRaw.length >= 40;
+  const groundingCorpus = normText(hasRealOcr ? ocrRaw : `${candidate.notes || ''} ${candidate.cv_original_filename || ''}`);
+
+  const SKILL_DICT = [
+    { label: 'Python', re: /\bpython\b/i },
+    { label: 'TypeScript', re: /\btypescript\b/i },
+    { label: 'JavaScript', re: /\bjavascript\b/i },
+    { label: 'SQL / CSDL quan hệ', re: /\b(sql|postgres|postgresql|mysql|sqlite|database|csdl)\b/i },
+    { label: 'Vector Database', re: /\b(vector\s*db|vector\s*database|chromadb|pinecone|qdrant|weaviate|faiss|milvus|pgvector)\b/i },
+    { label: 'LLM / RAG / Agent', re: /\b(llm|rag|retrieval[- ]augmented|langchain|langgraph|llamaindex|openai|gemini|prompt\s*engineering|agent)\b/i },
+    { label: 'PyTorch', re: /\bpytorch\b/i },
+    { label: 'TensorFlow / Keras', re: /\b(tensorflow|keras)\b/i },
+    { label: 'NLP / BERT / HuggingFace', re: /\b(nlp|natural\s*language|bert|huggingface|transformers|nltk|spacy)\b/i },
+    { label: 'Computer Vision / YOLO / OpenCV', re: /\b(computer\s*vision|opencv|yolo|yolov\d*|image\s*classification|object\s*detection|cnn)\b/i },
+    { label: 'Pandas / NumPy / Scikit-learn', re: /\b(pandas|numpy|scikit-learn|sklearn)\b/i },
+    { label: 'FastAPI / Flask', re: /\b(fastapi|flask)\b/i },
+    { label: 'Docker / Git', re: /\b(docker|git|github|linux)\b/i },
+    { label: 'React / Node.js', re: /\b(react|next\.js|node\.js|nodejs)\b/i },
+    { label: 'Graphic Design / Adobe / Figma', re: /\b(photoshop|illustrator|figma|canva|graphic\s*design|indesign)\b/i },
+    { label: 'Social Media / SEO / Marketing', re: /\b(social\s*media|seo|google\s*analytics|marketing|content\s*creation|mailchimp)\b/i },
+  ];
+
+  // Strip placeholder / hallucinated skills not grounded in actual CV text
+  rawSkillsList = rawSkillsList.filter(sk => {
+    if (/^kỹ năng (đáp ứng|còn thiếu)\s*\d+$/i.test(sk)) return false;
+    if (cvInlinePart && !hasRealOcr) return true; // Gemini Vision read the image directly
+    const nSk = normText(sk);
+    const tokens = nSk.split(/[\s/,+-]+/).filter(w => w.length >= 2);
+    return tokens.length > 0 && tokens.some(tok => groundingCorpus.includes(tok));
+  });
+
+  let groundedMissing = [];
+  if (hasRealOcr) {
+    const jdCorpus = normText(`${job?.title || candidate.position || ''} ${job?.description || ''} ${job?.requirements || ''}`);
+    const isAiRole = /\b(ai|ml|machine\s*learning|data\s*scien|llm|deep\s*learning|enginner|engineer)\b/i.test(jdCorpus);
+    const targetSkills = isAiRole
+      ? SKILL_DICT.slice(0, 13)
+      : SKILL_DICT.filter(s => s.re.test(jdCorpus));
+    const effectiveTargets = targetSkills.length ? targetSkills : SKILL_DICT.slice(0, 10);
+
+    const matchedFromOcr = effectiveTargets.filter(s => s.re.test(ocrRaw)).map(s => s.label);
+    const missingFromOcr = effectiveTargets.filter(s => !s.re.test(ocrRaw)).map(s => s.label);
+
+    // Merge grounded matched skills
+    const mergedSkills = Array.from(new Set([...matchedFromOcr, ...rawSkillsList]));
+    rawSkillsList = mergedSkills;
+    groundedMissing = missingFromOcr.slice(0, 6);
+
+    // Calibrate fitScore deterministically from real OCR evidence (eliminates 20/40/60 quantization)
+    const matchRatio = effectiveTargets.length ? (matchedFromOcr.length / Math.min(effectiveTargets.length, 8)) : 0;
+    const hasProjects = /\b(project|github|hackathon|deployed|intern|experience|accuracy|f1|model)\b/i.test(ocrRaw);
+    const hasDegree = /\b(bachelor|b\.tech|university|gpa|computer\s*science|software\s*engineering|đại\s*học|cử\s*nhân)\b/i.test(ocrRaw);
+    const ocrScore = Math.max(
+      8,
+      Math.min(
+        96,
+        Math.round(matchRatio * 74 + (hasProjects ? 12 : 0) + (hasDegree ? 8 : 0))
+      )
+    );
+    // Blend: trust real OCR evidence heavily (75% OCR deterministic + 25% LLM) when using non-Vision fallback
+    fitScore = cvInlinePart
+      ? Math.round(fitScore * 0.6 + ocrScore * 0.4)
+      : Math.round(ocrScore * 0.8 + fitScore * 0.2);
+    if (matchedFromOcr.length === 0) {
+      fitScore = Math.min(fitScore, 24);
+    }
+    recommendation = fitScore >= 75 ? 'Phỏng vấn ngay' : fitScore >= 55 ? 'Cân nhắc' : 'Chưa phù hợp';
+    if (matchedFromOcr.length === 0) {
+      summary = `OCR không tìm thấy kỹ năng chuyên môn cốt lõi của vị trí ${job?.title || candidate.position || ''} trong nội dung CV. Hồ sơ phù hợp hơn với nhóm ngành khác.`;
+    } else if (fitScore >= 75) {
+      summary = `CV đáp ứng tốt vị trí ${job?.title || candidate.position || ''} với các kỹ năng thực tế trích xuất từ OCR: ${matchedFromOcr.slice(0, 5).join(', ')}. Đề xuất mời phỏng vấn chuyên môn.`;
+    }
+  }
+
+  const skillsStr = rawSkillsList.slice(0, 12).join(', ');
   const altPos = String(parsed.alt_position_suggested || '').trim().slice(0, 160);
   const validEdu = ['student', 'fresh_grad', 'graduated', 'unknown'];
   const eduStatus = validEdu.includes(String(parsed.education_status || '').toLowerCase())
@@ -1452,9 +1531,11 @@ export async function scoreCandidateWithGemini(env, candidate, jobOpening = null
     return Number.isFinite(num) ? Math.max(0, Math.min(100, Math.round(num))) : fallback;
   };
   const rawCrit = parsed.criteria_scores && typeof parsed.criteria_scores === 'object' ? parsed.criteria_scores : {};
-  const missingSkills = Array.isArray(parsed.missing_skills)
-    ? parsed.missing_skills.map(s => String(s || '').trim()).filter(Boolean).slice(0, 12)
-    : [];
+  const missingSkills = groundedMissing.length
+    ? groundedMissing
+    : (Array.isArray(parsed.missing_skills)
+      ? parsed.missing_skills.map(s => String(s || '').trim()).filter(s => s && !/^kỹ năng (đáp ứng|còn thiếu)\s*\d+$/i.test(s)).slice(0, 12)
+      : []);
   const rawHighlights = Array.isArray(parsed.evidence_highlights) ? parsed.evidence_highlights : [];
   const evidenceHighlights = rawHighlights.slice(0, 8).map((h, idx) => {
     const rawBox = Array.isArray(h?.bbox) && h.bbox.length === 4 ? h.bbox.map(Number) : null;
