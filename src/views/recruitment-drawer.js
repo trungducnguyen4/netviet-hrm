@@ -386,7 +386,7 @@ export async function openCandidateDrawer(candSummary, me, canManageAll, onUpdat
                 <div style="display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap;padding-bottom:24px;">
                   <button type="submit" id="nv-btn-save-only" class="btn-secondary btn-sm" style="display:inline-flex;align-items:center;gap:5px;">${icon('save', 'xs')} <span>Cập nhật</span></button>
                   ${sendsEmailForStage ? `
-                    <button type="button" id="nv-btn-save-and-email" class="btn-primary btn-sm" style="display:inline-flex;align-items:center;gap:5px;" ${!cand.email ? 'disabled title="Ứng viên chưa có địa chỉ email"' : ''}>${icon('send', 'xs')} <span>Cập nhật &amp; Gửi Gmail</span></button>
+                    <button type="button" id="nv-btn-save-and-email" class="btn-primary btn-sm" style="display:inline-flex;align-items:center;gap:5px;" ${!cand.email ? 'title="Chế độ Demo Sandbox: tự động chuyển hướng tới trungductwice@gmail.com"' : ''}>${icon('send', 'xs')} <span>Cập nhật &amp; Gửi Gmail</span></button>
                   ` : ''}
                 </div>
               </form>
@@ -394,7 +394,7 @@ export async function openCandidateDrawer(candSummary, me, canManageAll, onUpdat
               <div style="display:flex;flex-direction:column;gap:10px;">
                 <div style="display:flex;justify-content:space-between;align-items:center;">
                   <span style="font-size:12.5px;font-weight:700;color:#0F172A;">Lịch sử gửi Email của ứng viên</span>
-                  <button type="button" id="nv-btn-resend-in-drawer" class="btn-secondary btn-sm" style="display:inline-flex;align-items:center;gap:4px;" ${!cand.email ? 'disabled' : ''}>${icon('send', 'xs')} <span>Gửi lại Gmail</span></button>
+                  <button type="button" id="nv-btn-resend-in-drawer" class="btn-secondary btn-sm" style="display:inline-flex;align-items:center;gap:4px;" ${!cand.email ? 'title="Chế độ Demo Sandbox: tự động chuyển hướng tới trungductwice@gmail.com"' : ''}>${icon('send', 'xs')} <span>Gửi lại Gmail</span></button>
                 </div>
                 ${emailLogs.length ? emailLogs.map(l => {
                   const ok = l.status === 'sent';
