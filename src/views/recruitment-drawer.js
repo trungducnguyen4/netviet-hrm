@@ -43,6 +43,49 @@ function cleanZaloPhone(phone) {
   return digits;
 }
 
+function renderSpiderRadarSvg(axisItems, overallScore) {
+  const cx = 140;
+  const cy = 128;
+  const maxR = 82;
+  const n = axisItems.length || 8;
+  const levels = [25, 50, 75, 100];
+  const pt = (idx, pct) => {
+    const angle = (-Math.PI / 2) + (idx * 2 * Math.PI) / n;
+    const r = (maxR * Math.max(0, Math.min(100, Number(pct || 0)))) / 100;
+    return [cx + r * Math.cos(angle), cy + r * Math.sin(angle)];
+  };
+  const gridPolys = levels.map(lv => {
+    const pts = axisItems.map((_, i) => pt(i, lv).map(v => v.toFixed(1)).join(',')).join(' ');
+    return `<polygon points="${pts}" fill="none" stroke="#E2E8F0" stroke-width="1"/>`;
+  }).join('');
+  const spokes = axisItems.map((_, i) => {
+    const [x, y] = pt(i, 100);
+    return `<line x1="${cx}" y1="${cy}" x2="${x.toFixed(1)}" y2="${y.toFixed(1)}" stroke="#E2E8F0" stroke-width="1"/>`;
+  }).join('');
+  const dataPts = axisItems.map((it, i) => pt(i, it.score).map(v => v.toFixed(1)).join(',')).join(' ');
+  const dots = axisItems.map((it, i) => {
+    const [x, y] = pt(i, it.score);
+    return `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="3.5" fill="#EE4D2D" stroke="#FFFFFF" stroke-width="1.5"/>`;
+  }).join('');
+  const labels = axisItems.map((it, i) => {
+    const [x, y] = pt(i, 124);
+    const anchor = x < cx - 12 ? 'end' : x > cx + 12 ? 'start' : 'middle';
+    return `<text x="${x.toFixed(1)}" y="${(y + 3).toFixed(1)}" text-anchor="${anchor}" font-size="10" font-weight="600" fill="#475569">${esc(it.label)}</text>`;
+  }).join('');
+  const sc = overallScore !== null && overallScore !== undefined ? `${overallScore}%` : '—';
+  return `
+    <svg viewBox="0 0 280 256" style="width:100%;max-width:270px;height:auto;display:block;margin:0 auto;" aria-label="Biểu đồ năng lực AI 8 trục">
+      ${gridPolys}
+      ${spokes}
+      <polygon points="${dataPts}" fill="rgba(238,77,45,0.18)" stroke="#EE4D2D" stroke-width="2" stroke-linejoin="round"/>
+      ${dots}
+      ${labels}
+      <circle cx="${cx}" cy="${cy}" r="20" fill="#FFFFFF" stroke="#FED7CC" stroke-width="1.5"/>
+      <text x="${cx}" y="${cy + 4}" text-anchor="middle" font-size="12" font-weight="800" fill="#EE4D2D">${sc}</text>
+    </svg>
+  `;
+}
+
 export function closeCandidateDrawer() {
   document.getElementById(DRAWER_ID)?.remove();
   document.getElementById(CONFIRM_ID)?.remove();
@@ -199,24 +242,13 @@ export async function openCandidateDrawer(candSummary, me, canManageAll, onUpdat
           </div>
         ` : ''}
 
-        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
+        ${(zaloPhone || cand.phone || cand.email) ? `
           <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
             ${zaloPhone ? `<a href="https://zalo.me/${encodeURIComponent(zaloPhone)}" target="_blank" rel="noopener" class="btn-secondary btn-sm" style="text-decoration:none;display:inline-flex;align-items:center;gap:5px;">${icon('messageSquare', 'xs')} <span>Mở Zalo</span></a>` : ''}
             ${cand.phone ? `<a href="tel:${encodeURIComponent(cand.phone)}" class="btn-secondary btn-sm" style="text-decoration:none;display:inline-flex;align-items:center;gap:5px;font-variant-numeric:tabular-nums;">${icon('smartPhone', 'xs')} <span>${esc(cand.phone)}</span></a>` : ''}
             ${cand.email ? `<span style="font-size:12.5px;color:#475569;display:inline-flex;align-items:center;gap:5px;">${icon('mail', 'xs')} ${esc(cand.email)}</span>` : ''}
           </div>
-          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-            <label style="font-size:12px;font-weight:600;color:#64748B;">Trạng thái:</label>
-            <select id="nv-drawer-stage" class="input" style="padding:6px 10px;font-size:12.5px;font-weight:700;min-width:165px;">
-              ${STAGES.map(s => `<option value="${s.key}" ${draftStage === s.key ? 'selected' : ''}>${s.label}</option>`).join('')}
-            </select>
-            ${canManageAll ? `
-              <button type="button" id="nv-btn-onboard" class="${canOnboard ? 'btn-primary' : 'btn-secondary'} btn-sm" style="display:inline-flex;align-items:center;gap:5px;${canOnboard ? 'background:#10B981;border-color:#10B981;' : 'opacity:0.55;'}" ${!canOnboard ? 'disabled title="Chuyển trạng thái sang Đề xuất (Offer) để tạo tài khoản Nhận việc"' : ''}>
-                ${icon('userPlus', 'xs')} <span>Nhận việc</span>
-              </button>
-            ` : ''}
-          </div>
-        </div>
+        ` : ''}
       </div>
 
       <!-- SPLIT-SCREEN BODY (58% LEFT / 42% RIGHT) -->
@@ -307,12 +339,19 @@ export async function openCandidateDrawer(candSummary, me, canManageAll, onUpdat
           <div class="nv-drawer-scroll">
             ${rightTab === 'flow' ? `
               <form id="nv-flow-form" style="display:flex;flex-direction:column;gap:14px;">
-                <!-- Stage Stepper Indicator (4 Clear Stages) -->
-                <div style="display:flex;gap:6px;flex-wrap:wrap;">
-                  ${STAGES.map(s => {
-                    const active = draftStage === s.key;
-                    return `<button type="button" class="nv-stage-pill" data-stage="${s.key}" style="padding:5px 11px;border-radius:999px;font-size:12px;font-weight:700;cursor:pointer;border:1.5px solid ${active ? s.color : '#E2E8F0'};background:${active ? s.bg : '#FFFFFF'};color:${active ? s.color : '#64748B'};transition:all 0.15s;">${esc(s.label)}</button>`;
-                  }).join('')}
+                <!-- Stage Stepper Indicator (4 Clear Stages) + Nhận việc -->
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+                  <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                    ${STAGES.map(s => {
+                      const active = draftStage === s.key;
+                      return `<button type="button" class="nv-stage-pill" data-stage="${s.key}" style="padding:5px 11px;border-radius:999px;font-size:12px;font-weight:700;cursor:pointer;border:1.5px solid ${active ? s.color : '#E2E8F0'};background:${active ? s.bg : '#FFFFFF'};color:${active ? s.color : '#64748B'};transition:all 0.15s;">${esc(s.label)}</button>`;
+                    }).join('')}
+                  </div>
+                  ${canManageAll ? `
+                    <button type="button" id="nv-btn-onboard" class="${canOnboard ? 'btn-primary' : 'btn-secondary'} btn-sm" style="display:inline-flex;align-items:center;gap:5px;${canOnboard ? 'background:#10B981;border-color:#10B981;' : 'opacity:0.55;'}" ${!canOnboard ? 'disabled title="Chuyển trạng thái sang Đề xuất (Offer) để tạo tài khoản Nhận việc"' : ''}>
+                      ${icon('userPlus', 'xs')} <span>Nhận việc</span>
+                    </button>
+                  ` : ''}
                 </div>
 
                 ${isReceivedFlow ? `
@@ -450,6 +489,21 @@ export async function openCandidateDrawer(candSummary, me, canManageAll, onUpdat
                       <div style="width:${aiScore}%;height:100%;border-radius:999px;background:${aiScore >= 75 ? '#10B981' : aiScore >= 55 ? '#F59E0B' : '#EF4444'};"></div>
                     </div>
                   ` : ''}
+                  ${(() => {
+                    const cs = parsedCriteria?.scores || {};
+                    const fallbackBase = aiScore ?? 0;
+                    const axisItems = [
+                      { label: 'Kỹ năng', score: Number(cs.skills ?? fallbackBase) },
+                      { label: 'Thực chiến', score: Number(cs.relevant_experience ?? fallbackBase) },
+                      { label: 'Thâm niên', score: Number(cs.experience_years ?? Math.max(0, fallbackBase - 10)) },
+                      { label: 'Chuyên môn', score: Number(cs.industry ?? fallbackBase) },
+                      { label: 'Vị trí', score: Number(cs.job_title ?? fallbackBase) },
+                      { label: 'Ngân sách', score: Number(cs.salary ?? (Number(cand.salary_over_budget) === 1 ? 35 : 85)) },
+                      { label: 'Học vấn', score: Number(cs.education ?? 75) },
+                      { label: 'Khu vực', score: Number(cs.location ?? 85) },
+                    ];
+                    return `<div style="padding:4px 0;">${renderSpiderRadarSvg(axisItems, aiScore)}</div>`;
+                  })()}
                   ${cand.ai_recommendation ? `<div style="font-size:12.5px;font-weight:700;color:#0F172A;">Khuyến nghị: <span style="color:#EE4D2D;">${esc(cand.ai_recommendation)}</span></div>` : ''}
                   ${cand.alt_position_suggested ? `<div style="font-size:12px;color:#6D28D9;font-weight:600;">Gợi ý vị trí phù hợp hơn: ${esc(cand.alt_position_suggested)}</div>` : ''}
                   ${cand.ai_summary ? `<div style="font-size:12.5px;color:#334155;line-height:1.55;">${esc(cand.ai_summary)}</div>` : ''}
