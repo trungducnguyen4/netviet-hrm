@@ -506,9 +506,11 @@ export async function renderRecruitment(el, me) {
                 <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px;">
                   ${c.application_code ? `<span style="padding:1px 6px;border-radius:5px;background:#FFF3F0;color:#EE4D2D;font-size:11px;font-weight:700;">${esc(c.application_code)}</span>` : ''}
                   ${emailBadgeHTML(c.email_status)}
-                  ${aiFitBadgeHTML(c.ai_fit_score, c.ai_recommendation) || (c.ai_score_status === 'error' || c.ai_score_error
-                    ? `<span style="padding:2px 7px;border-radius:999px;background:#FEF2F2;color:#DC2626;border:1px solid #FECACA;font-size:11px;font-weight:700;">⚠ Lỗi Gemini</span>`
-                    : `<button type="button" class="btn-ai-score" data-id="${c.id}" style="padding:2px 8px;border-radius:6px;border:1px solid #FED7AA;background:#FFF7ED;color:#C2410C;font-size:11px;font-weight:700;cursor:pointer;">✨ Chấm Gemini</button>`)}
+                  ${c.ai_fit_score !== null && c.ai_fit_score !== undefined && c.ai_fit_score !== ''
+                    ? `<button type="button" class="rc-ai-trigger btn-view-ai-detail" data-id="${c.id}" title="Xem chi tiết highlight CV">${aiFitBadgeHTML(c.ai_fit_score, c.ai_recommendation)}</button>`
+                    : (c.ai_score_status === 'error' || c.ai_score_error
+                      ? `<span style="padding:2px 7px;border-radius:999px;background:#FEF2F2;color:#DC2626;border:1px solid #FECACA;font-size:11px;font-weight:700;">⚠ Lỗi Gemini</span>`
+                      : `<button type="button" class="btn-ai-score" data-id="${c.id}" style="padding:2px 8px;border-radius:6px;border:1px solid #FED7AA;background:#FFF7ED;color:#C2410C;font-size:11px;font-weight:700;cursor:pointer;">✨ Chấm Gemini</button>`)}
                 </div>
                 ${(c.ai_score_status === 'error' || c.ai_score_error) ? `<div style="font-size:11px;color:#B91C1C;background:#FEF2F2;border:1px solid #FECACA;border-radius:6px;padding:5px 8px;margin-bottom:8px;">${esc(c.ai_score_error || 'Lỗi kết nối Gemini AI')} <button type="button" class="btn-ai-score" data-id="${c.id}" style="margin-left:6px;padding:1px 6px;border-radius:4px;border:1px solid #FECACA;background:#fff;color:#B91C1C;font-size:10.5px;font-weight:700;cursor:pointer;">Thử lại</button></div>` : ''}
                 <div style="display:flex;gap:6px;flex-wrap:wrap;">
@@ -1806,11 +1808,12 @@ function openAiEvaluationModal(cand, onRescored) {
 
   openModal(`Phiếu Sàng lọc Năng lực AI — ${cand.name}`, `
     <style>
-      .ai-ev-box { position:absolute; border-radius:4px; cursor:pointer; transition:all 0.15s ease; box-sizing:border-box; }
-      .ai-ev-box:hover, .ai-ev-box.active { z-index:15; box-shadow:0 0 0 3px rgba(238,77,45,0.32); transform:scale(1.01); }
+      .ai-ev-box { position:absolute; border-radius:3px; cursor:pointer; transition:all 0.15s ease; box-sizing:border-box; box-shadow:inset 0 -2px 0 rgba(15,23,42,0.12); }
+      .ai-ev-box:hover, .ai-ev-box.active { z-index:15; outline:2px solid #0F172A; outline-offset:2px; filter:saturate(1.18); }
       .ai-ev-num { position:absolute; top:-9px; left:-9px; width:18px; height:18px; border-radius:9999px; color:#fff; font-size:10px; font-weight:800; display:inline-flex; align-items:center; justify-content:center; box-shadow:0 1px 4px rgba(15,23,42,0.25); }
       .ai-ev-card { padding:10px 12px; border-radius:9px; border:1px solid #E2E8F0; background:#fff; cursor:pointer; transition:border-color 0.15s, background 0.15s, box-shadow 0.15s; }
-      .ai-ev-card:hover, .ai-ev-card.active { border-color:#EE4D2D; background:#FFF7F5; box-shadow:0 0 0 2px rgba(238,77,45,0.14); }
+      .ai-ev-card:hover, .ai-ev-card.active { border-color:#94A3B8; background:#F8FAFC; box-shadow:0 0 0 2px rgba(148,163,184,0.16); }
+      .ai-text-highlight { border-radius:4px; box-decoration-break:clone; -webkit-box-decoration-break:clone; padding:1px 3px; }
       .ai-modal-tab { height:32px; padding:0 12px; border-radius:7px; border:1px solid transparent; background:transparent; color:#475569; font-size:12.5px; font-weight:600; cursor:pointer; display:inline-flex; align-items:center; gap:6px; transition:all 0.12s; }
       .ai-modal-tab.active { background:#FFFFFF; color:#0F172A; border-color:#E2E8F0; box-shadow:0 1px 2px rgba(15,23,42,0.06); }
     </style>
@@ -1913,13 +1916,18 @@ function openAiEvaluationModal(cand, onRescored) {
                        const width = Math.max(4, (xmax - xmin) / 10).toFixed(2);
                        return `
                          <div class="ai-ev-box" data-ev-id="${esc(h.id)}" title="${esc(h.criterion)}: ${esc(h.note)}"
-                              style="top:${top}%;left:${left}%;width:${width}%;height:${height}%;background:${st.bg};border:2px solid ${st.border};">
+                              style="top:${top}%;left:${left}%;width:${width}%;height:${height}%;background:${st.bg};border:none;">
                            <span class="ai-ev-num" style="background:${st.border};">${i + 1}</span>
                          </div>
                        `;
                      }).join('')}
                    </div>`
-                : `<iframe src="${esc(cvHref)}" style="width:100%;height:440px;border:1px solid #E2E8F0;border-radius:6px;background:#fff;" title="CV ${esc(cand.name)}"></iframe>`)
+                : `<div style="display:flex;flex-direction:column;gap:8px;">
+                     <div style="padding:8px 10px;border-radius:8px;background:#FFFBEB;border:1px solid #FDE68A;color:#92400E;font-size:11.5px;line-height:1.45;">
+                       CV dạng PDF không thể chồng vùng highlight chính xác trong trình xem nhúng. Vùng bằng chứng vẫn được hiển thị ở cột bên phải.
+                     </div>
+                     <iframe src="${esc(cvHref)}" style="width:100%;height:440px;border:1px solid #E2E8F0;border-radius:6px;background:#fff;" title="CV ${esc(cand.name)}"></iframe>
+                   </div>`)
               : `<div style="padding:36px 16px;text-align:center;color:#94A3B8;font-size:13px;">Ứng viên chưa đính kèm tệp CV để soi trực tiếp.</div>`}
           </div>
 
@@ -1927,7 +1935,12 @@ function openAiEvaluationModal(cand, onRescored) {
           <div style="display:flex;flex-direction:column;gap:8px;max-height:470px;overflow-y:auto;padding-right:2px;">
             <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding-bottom:6px;border-bottom:1px solid #E2E8F0;">
               <span style="font-size:11.5px;font-weight:700;color:#0F172A;text-transform:uppercase;letter-spacing:0.04em;">Dẫn chứng AI trích xuất từ CV</span>
-              <span style="font-size:11px;color:#64748B;">Di chuột / bấm để soi vị trí</span>
+              <span style="font-size:11px;color:#64748B;">${isImageCv ? 'Di chuột / bấm để soi vị trí' : 'CV PDF — xem bằng chứng bên dưới'}</span>
+            </div>
+            <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:2px 0 4px;">
+              <span style="display:inline-flex;align-items:center;gap:5px;font-size:10.5px;color:#475569;"><span style="width:10px;height:10px;border-radius:3px;background:#10B98133;border:1px solid #10B981;"></span>Khớp JD</span>
+              <span style="display:inline-flex;align-items:center;gap:5px;font-size:10.5px;color:#475569;"><span style="width:10px;height:10px;border-radius:3px;background:#F59E0B33;border:1px solid #F59E0B;"></span>Cần kiểm chứng</span>
+              <span style="display:inline-flex;align-items:center;gap:5px;font-size:10.5px;color:#475569;"><span style="width:10px;height:10px;border-radius:3px;background:#EF444433;border:1px solid #EF4444;"></span>Thiếu / Rủi ro</span>
             </div>
             ${evidenceHighlights.length
               ? evidenceHighlights.map((h, i) => {
@@ -1941,7 +1954,7 @@ function openAiEvaluationModal(cand, onRescored) {
                         </div>
                         <span style="font-size:10.5px;font-weight:600;padding:1px 7px;border-radius:9999px;background:${st.cardBg};color:${st.color};border:1px solid ${st.border}44;">${st.label}</span>
                       </div>
-                      ${h.quote ? `<div style="font-size:11.5px;color:#334155;background:#F8FAFC;border-left:2.5px solid ${st.border};padding:4px 8px;border-radius:4px;margin-bottom:5px;font-style:italic;">"${esc(h.quote)}"</div>` : ''}
+                      ${h.quote ? `<div style="font-size:11.5px;line-height:1.55;color:#334155;margin-bottom:5px;">"<mark class="ai-text-highlight" style="background:${st.bg};color:#1E293B;border-bottom:1.5px solid ${st.border};">${esc(h.quote)}</mark>"</div>` : ''}
                       ${h.note ? `<div style="font-size:12px;color:#475569;line-height:1.45;">${esc(h.note)}</div>` : ''}
                     </div>
                   `;

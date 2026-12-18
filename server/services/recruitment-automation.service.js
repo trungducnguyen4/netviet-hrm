@@ -1454,12 +1454,8 @@ export async function scoreCandidateWithGemini(env, candidate, jobOpening = null
   const evidenceHighlights = rawHighlights.slice(0, 8).map((h, idx) => {
     const rawBox = Array.isArray(h?.bbox) && h.bbox.length === 4 ? h.bbox.map(Number) : null;
     const validBox = rawBox && rawBox.every(Number.isFinite) && rawBox[2] > rawBox[0] && rawBox[3] > rawBox[1]
-      ? [
-          clampScore(rawBox[0] / 10, 0) * 10,
-          clampScore(rawBox[1] / 10, 0) * 10,
-          clampScore(rawBox[2] / 10, 100) * 10,
-          clampScore(rawBox[3] / 10, 100) * 10,
-        ].map((v, i) => Math.max(0, Math.min(1000, Math.round(rawBox[i]))))
+      && rawBox.every(v => v >= 0 && v <= 1000)
+      ? rawBox.map(v => Math.round(v))
       : null;
     const sent = ['match', 'warning', 'gap'].includes(String(h?.sentiment || '').toLowerCase())
       ? String(h.sentiment).toLowerCase()
@@ -1473,63 +1469,6 @@ export async function scoreCandidateWithGemini(env, candidate, jobOpening = null
       bbox: validBox,
     };
   }).filter(h => h.quote || h.note);
-
-  if (!evidenceHighlights.length) {
-    const skillList = skillsStr ? skillsStr.split(',').map(s => s.trim()).filter(Boolean) : [];
-    const fallbackItems = [];
-    fallbackItems.push({
-      id: 'ev-1',
-      criterion: 'Hồ sơ & Vị trí',
-      sentiment: fitScore >= 70 ? 'match' : fitScore >= 50 ? 'warning' : 'gap',
-      quote: `${candidate.name || 'Ứng viên'} — Ứng tuyển ${job?.title || candidate.position || 'Vị trí tuyển dụng'}`,
-      note: summary || `AI đánh giá độ phù hợp tổng thể đạt ${fitScore}/100 (${recommendation}).`,
-      bbox: [60, 55, 195, 945],
-    });
-    if (skillList.length) {
-      fallbackItems.push({
-        id: 'ev-2',
-        criterion: 'Kỹ năng lõi',
-        sentiment: 'match',
-        quote: `Kỹ năng đáp ứng JD: ${skillList.slice(0, 5).join(', ')}`,
-        note: 'Các từ khóa kỹ năng khớp trực tiếp với yêu cầu chuyên môn của vị trí đang tuyển.',
-        bbox: [225, 55, 375, 945],
-      });
-    }
-    fallbackItems.push({
-      id: `ev-${fallbackItems.length + 1}`,
-      criterion: 'Kinh nghiệm thực chiến',
-      sentiment: hasRelevantExp === 1 ? 'match' : (hasRelevantExp === 0 ? 'gap' : 'warning'),
-      quote: handsOnMonths !== null
-        ? `Kinh nghiệm thực chiến đúng chuyên môn: ~${handsOnMonths} tháng (${candidate.experience_years || 'Chưa khai báo'})`
-        : `Kinh nghiệm khai báo: ${candidate.experience_years || 'Chưa ghi rõ số năm'}`,
-      note: hasRelevantExp === 1
-        ? 'Ứng viên có kinh nghiệm thực tế liên quan, đủ nền tảng để phỏng vấn chuyên sâu.'
-        : 'Cần HCNS xác minh thêm dự án thực tế / thời gian làm việc trực tiếp đúng vai trò.',
-      bbox: [410, 55, 625, 945],
-    });
-    if (missingSkills.length) {
-      fallbackItems.push({
-        id: `ev-${fallbackItems.length + 1}`,
-        criterion: 'Khoảng trống kỹ năng',
-        sentiment: 'gap',
-        quote: `Thiếu hụt so với JD: ${missingSkills.slice(0, 5).join(', ')}`,
-        note: 'Điểm trừ trong bảng tiêu chí — nên đặt câu hỏi kiểm tra năng lực học hỏi khi phỏng vấn.',
-        bbox: [660, 55, 815, 945],
-      });
-    } else {
-      fallbackItems.push({
-        id: `ev-${fallbackItems.length + 1}`,
-        criterion: 'Học vấn & Ngân sách',
-        sentiment: eduStatus === 'student' ? 'warning' : 'match',
-        quote: `Trạng thái: ${eduStatus === 'student' ? 'Sinh viên' : eduStatus === 'fresh_grad' ? 'Mới tốt nghiệp' : 'Đã tốt nghiệp'} · Lương kỳ vọng: ${candidate.expected_salary || 'Thỏa thuận'}`,
-        note: budgetEval.overBudget
-          ? 'Mức lương kỳ vọng vượt trần ngân sách phòng ban — cần thương lượng trước vòng Offer.'
-          : 'Mức lương kỳ vọng nằm trong khung ngân sách phê duyệt của vị trí.',
-        bbox: [660, 55, 815, 945],
-      });
-    }
-    evidenceHighlights.push(...fallbackItems);
-  }
 
   const aiCriteriaObj = {
     scores: {
