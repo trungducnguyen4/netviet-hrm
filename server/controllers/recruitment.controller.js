@@ -1076,7 +1076,9 @@ export async function handleRecruitmentRoutes(request, env, me, path, url, { bro
     if (!fullAccess && !sameDepartment(candidate.department, me.department)) {
       return json({ error: 'Không có quyền chấm điểm ứng viên phòng ban khác' }, 403);
     }
-    const result = await scoreCandidateWithGemini(env, candidate, null, fetchImpl);
+    const body = await request.json().catch(() => ({}));
+    const ocrText = typeof body?.ocr_text === 'string' ? body.ocr_text.trim().slice(0, 8000) : '';
+    const result = await scoreCandidateWithGemini(env, candidate, null, fetchImpl, { ocrText });
     return json(result, 200);
   }
 
