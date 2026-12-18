@@ -1906,7 +1906,7 @@ async function renderPdfCvHighlights(containerId, cvHref, evidenceHighlights, ca
   }
 }
 
-function openAiEvaluationModal(cand, onRescored) {
+function openAiEvaluationModal(cand, onRescored, { initialTab = 'scorecard' } = {}) {
   const score = Number(cand.ai_fit_score ?? 0);
   const skills = String(cand.ai_skills || '').split(',').map(s => s.trim()).filter(Boolean);
   const overBudget = Number(cand.salary_over_budget) === 1;
@@ -2165,6 +2165,9 @@ function openAiEvaluationModal(cand, onRescored) {
       if (hlEl) hlEl.style.display = target === 'highlighter' ? 'block' : 'none';
     });
   });
+  if (initialTab === 'highlighter') {
+    document.querySelector('.ai-modal-tab[data-ai-tab="highlighter"]')?.click();
+  }
 
   // Two-way synchronized highlighting between CV bounding boxes & Evidence cards
   const setActiveEvidence = (evId, scrollTarget = null) => {
@@ -2187,15 +2190,30 @@ function openAiEvaluationModal(cand, onRescored) {
     box.addEventListener('click', () => setActiveEvidence(box.dataset.evId, 'card'));
   });
 
-  const triggerRescore = async (btn, defaultHtml) => {
+  const triggerRescore = async (btn, defaultHtml, targetTab = 'scorecard') => {
     btn.disabled = true;
     btn.textContent = 'Đang quét AI...';
     try {
       const res = await api.scoreCandidateAi(cand.id);
       if (res.ok) {
         toast(`Đã chấm & trích xuất ${res.ai_criteria?.evidence_highlights?.length || 0} vùng highlight CV (${res.ai_fit_score}/100)`, 'success');
-        closeModal();
+        const updatedCand = {
+          ...cand,
+          ai_fit_score: res.ai_fit_score ?? cand.ai_fit_score,
+          ai_recommendation: res.ai_recommendation ?? cand.ai_recommendation,
+          ai_summary: res.ai_summary ?? cand.ai_summary,
+          ai_skills: res.ai_skills ?? cand.ai_skills,
+          ai_criteria: res.ai_criteria ?? cand.ai_criteria,
+          ai_criteria_json: res.ai_criteria ? JSON.stringify(res.ai_criteria) : cand.ai_criteria_json,
+          alt_position_suggested: res.alt_position_suggested ?? cand.alt_position_suggested,
+          salary_over_budget: res.salary_over_budget ?? cand.salary_over_budget,
+          education_status: res.education_status ?? cand.education_status,
+          hands_on_months: res.hands_on_months ?? cand.hands_on_months,
+          has_relevant_experience: res.has_relevant_experience ?? cand.has_relevant_experience,
+          shortlist_status: res.shortlist_status ?? cand.shortlist_status,
+        };
         onRescored?.();
+        openAiEvaluationModal(updatedCand, onRescored, { initialTab: targetTab });
       } else {
         toast(`Lỗi chấm lại: ${res.ai_score_error || res.error}`, 'error');
         btn.disabled = false;
@@ -2209,10 +2227,10 @@ function openAiEvaluationModal(cand, onRescored) {
   };
 
   document.getElementById('btn-modal-rescore-ai')?.addEventListener('click', (e) => {
-    triggerRescore(e.currentTarget, `${icon('refreshCw', 'xs')} <span>Chấm lại AI</span>`);
+    triggerRescore(e.currentTarget, `${icon('refreshCw', 'xs')} <span>Chấm lại AI</span>`, 'scorecard');
   });
   document.getElementById('btn-scan-highlights')?.addEventListener('click', (e) => {
-    triggerRescore(e.currentTarget, `${icon('sparkles', 'xs')} <span>Quét &amp; Highlight CV bằng AI</span>`);
+    triggerRescore(e.currentTarget, `${icon('sparkles', 'xs')} <span>Quét &amp; Highlight CV bằng AI</span>`, 'highlighter');
   });
 }
 
