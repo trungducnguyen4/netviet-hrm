@@ -1,4 +1,5 @@
 import { handle, handleScheduled } from './server.js';
+import { runBatchAutoEvaluation } from './server/services/evaluation-auto-score.service.js';
 import { ChatRoom } from './src/chat-room.js';
 import { AppSyncHub } from './src/sync-hub.js';
 import { AuditController } from './server/controllers/audit.controller.js';
@@ -73,7 +74,18 @@ export default {
       }
       return;
     }
-    return handleScheduled(event, env);
+    const res = await handleScheduled(event, env);
+    if (event?.cron === '0 18 1 * *') {
+      try {
+        const now = new Date();
+        const prevMonth = now.getUTCMonth() === 0 ? 12 : now.getUTCMonth();
+        const prevYear = now.getUTCMonth() === 0 ? now.getUTCFullYear() - 1 : now.getUTCFullYear();
+        await runBatchAutoEvaluation(env, { month: prevMonth, year: prevYear, notifyN8n: true });
+      } catch (err) {
+        console.warn('Monthly auto-evaluation cron failed:', err?.message || err);
+      }
+    }
+    return res;
   },
 };
 

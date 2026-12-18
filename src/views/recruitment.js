@@ -38,13 +38,13 @@ function stageInfo(key) {
 
 function emailBadgeHTML(status) {
   if (status === 'sent') {
-    return `<span style="display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border-radius:999px;background:#ECFDF5;color:#047857;font-size:11px;font-weight:700;">${icon('mail', 'xs')} <span>Đã gửi Gmail</span></span>`;
+    return `<span class="rc-meta-inline" style="color:#047857;">${icon('mail', 'xs')} <span>Đã gửi Gmail</span></span>`;
   }
   if (status === 'failed') {
-    return `<span style="display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border-radius:999px;background:#FEF2F2;color:#B91C1C;font-size:11px;font-weight:700;">${icon('triangleAlert', 'xs')} <span>Lỗi gửi mail</span></span>`;
+    return `<span class="rc-meta-inline" style="color:#DC2626;">${icon('triangleAlert', 'xs')} <span>Lỗi gửi mail</span></span>`;
   }
   if (status === 'skipped') {
-    return `<span style="display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border-radius:999px;background:#F1F5F9;color:#64748B;font-size:11px;font-weight:600;">${icon('clock', 'xs')} <span>Chưa bật auto-mail</span></span>`;
+    return `<span class="rc-meta-inline" style="color:#64748B;">${icon('clock', 'xs')} <span>Chưa bật auto-mail</span></span>`;
   }
   return '';
 }
@@ -52,9 +52,65 @@ function emailBadgeHTML(status) {
 function aiFitBadgeHTML(score, recommendation) {
   if (score === null || score === undefined || score === '') return '';
   const n = Number(score);
-  const bg = n >= 75 ? '#ECFDF5' : n >= 50 ? '#FEF3C7' : '#F1F5F9';
-  const color = n >= 75 ? '#047857' : n >= 50 ? '#B45309' : '#475569';
-  return `<span style="display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border-radius:999px;background:${bg};color:${color};font-size:11px;font-weight:700;font-variant-numeric:tabular-nums;">${icon('sparkles', 'xs')} <span>AI Fit ${n}/100${recommendation ? ` · ${esc(recommendation)}` : ''}</span></span>`;
+  const variant = n >= 75 ? 'rc-badge-success' : n >= 50 ? 'rc-badge-warning' : 'rc-badge-secondary';
+  return `<span class="rc-badge ${variant}" style="font-variant-numeric:tabular-nums;">${icon('sparkles', 'xs')} <span>AI Fit ${n}/100${recommendation ? ` · ${esc(recommendation)}` : ''}</span></span>`;
+}
+
+function formatDisqualificationReason(code) {
+  const map = {
+    current_student: 'Sinh viên đang học',
+    no_hands_on_experience: 'Chưa đủ KN thực chiến',
+    low_ai_fit: 'Điểm AI dưới ngưỡng',
+  };
+  return map[code] || code;
+}
+
+function parseDisqualificationReasons(raw) {
+  if (!raw) return [];
+  if (Array.isArray(raw)) return raw;
+  try {
+    const arr = JSON.parse(raw);
+    return Array.isArray(arr) ? arr : [];
+  } catch (_) {
+    return String(raw).split(',').map(s => s.trim()).filter(Boolean);
+  }
+}
+
+function formatTimeUntil(isoStr) {
+  if (!isoStr) return '';
+  const diffMs = new Date(isoStr).getTime() - Date.now();
+  if (!Number.isFinite(diffMs) || diffMs <= 0) return 'Sắp xóa';
+  const hrs = Math.ceil(diffMs / 3600_000);
+  if (hrs >= 24) return `còn ${Math.round(hrs / 24)} ngày`;
+  return `còn ${hrs}h`;
+}
+
+function duplicateMatchLabel(matchType, count) {
+  if (!count || count <= 1) return '';
+  if (matchType === 'both') return `Trùng Email & SĐT (${count})`;
+  if (matchType === 'email') return `Trùng Email (${count})`;
+  if (matchType === 'phone') return `Trùng SĐT (${count})`;
+  return `Trùng lặp (${count})`;
+}
+
+function shortlistMetaHTML(c) {
+  const status = c.shortlist_status || '';
+  if (status === 'shortlisted') {
+    return `<span class="rc-meta-inline" style="color:#047857;">${icon('badgeCheck', 'xs')} <span>Shortlisted</span></span>`;
+  }
+  if (status === 'auto_reject_pending') {
+    const reasons = parseDisqualificationReasons(c.disqualification_reasons).map(formatDisqualificationReason);
+    const remain = formatTimeUntil(c.reject_scheduled_at);
+    const title = reasons.length ? `Lý do tự động loại: ${reasons.join(', ')}` : 'Đang chờ n8n Wait gửi mail từ chối & xóa';
+    return `<div style="display:flex;flex-direction:column;gap:3px;align-items:flex-start;">
+      <span class="rc-badge rc-badge-danger" title="${esc(title)}">${icon('clock', 'xs')} <span>Chờ từ chối${remain ? ` · ${remain}` : ''}</span></span>
+      ${reasons.length ? `<span style="font-size:11px;color:#B91C1C;">${esc(reasons.join(' · '))}</span>` : ''}
+    </div>`;
+  }
+  if (status === 'manual_override') {
+    return `<span class="rc-badge rc-badge-outline">Đã giữ lại (HR)</span>`;
+  }
+  return '';
 }
 
 function publicApplyUrl(slug = '') {
@@ -86,15 +142,23 @@ export async function renderRecruitment(el, me) {
       <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
         <button id="btn-copy-apply-link" class="btn-secondary btn-sm" type="button" style="display:inline-flex;align-items:center;gap:6px;">${icon('link', 'xs')} <span>Copy link ứng tuyển</span></button>
         <a href="#/apply" target="_blank" rel="noopener" class="btn-secondary btn-sm" style="text-decoration:none;display:inline-flex;align-items:center;gap:6px;">${icon('externalLink', 'xs')} <span>Xem trang nộp đơn</span></a>
+        <button id="btn-bulk-cv-test" class="btn-secondary btn-sm" type="button" style="display:inline-flex;align-items:center;gap:6px;">${icon('upload', 'xs')} <span>Nhập hàng loạt CV</span></button>
         <button id="btn-new-cand" class="btn-primary btn-sm" type="button">${icon('plus', 'xs')} <span>Thêm ứng viên</span></button>
       </div>
     </div>
 
     <!-- Navigation Tabs -->
-    <div id="recruit-tabs" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:18px;border-bottom:1px solid var(--border,#e2e8f0);padding-bottom:10px;">
+    <div id="recruit-tabs" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px;border-bottom:1px solid var(--border,#e2e8f0);padding-bottom:10px;">
       <button type="button" class="filter-chip active" data-tab="candidates" style="display:inline-flex;align-items:center;gap:6px;">${icon('clipboardList', 'xs')} <span>Hồ sơ ứng viên</span></button>
       <button type="button" class="filter-chip" data-tab="jobs" style="display:inline-flex;align-items:center;gap:6px;">${icon('briefcaseBusiness', 'xs')} <span>Vị trí đang tuyển</span></button>
       ${canManageAll ? `<button type="button" class="filter-chip" data-tab="automation" style="display:inline-flex;align-items:center;gap:6px;">${icon('zap', 'xs')} <span>Tự động hóa Gmail &amp; n8n</span></button>` : ''}
+    </div>
+
+    <div style="display:flex;align-items:flex-start;gap:10px;padding:10px 14px;border-radius:10px;background:#FFFBEB;border:1px solid #FDE68A;color:#92400E;font-size:12.5px;line-height:1.5;margin-bottom:16px;">
+      <span style="flex-shrink:0;margin-top:2px;color:#D97706;">${icon('triangleAlert', 'sm')}</span>
+      <div>
+        <strong>Chế độ An toàn Demo (Email Sandbox):</strong> Toàn bộ email tự động (xác nhận, mời phỏng vấn, Offer, từ chối) đang được <strong>chuyển hướng mặc định về <code>trungductwice@gmail.com</code></strong> để tránh gửi nhầm tới người thật do dữ liệu CV thử nghiệm có thể bị trùng địa chỉ email.
+      </div>
     </div>
 
     <div id="recruit-tab-body">${loadingHTML()}</div>
@@ -102,6 +166,13 @@ export async function renderRecruitment(el, me) {
 
   document.getElementById('btn-copy-apply-link')?.addEventListener('click', () => {
     copyText(publicApplyUrl(), 'Đã sao chép link trang ứng tuyển công khai!');
+  });
+
+  document.getElementById('btn-bulk-cv-test')?.addEventListener('click', () => {
+    openBulkCvImportModal(me, () => {
+      allCandidates = [];
+      if (activeTab === 'candidates') loadCandidates(true);
+    });
   });
 
   document.getElementById('btn-new-cand')?.addEventListener('click', () => {
@@ -142,16 +213,41 @@ export async function renderRecruitment(el, me) {
         ${STAGES.map(s => `<span class="filter-chip" data-stage="${s.key}" style="--chip-color:${s.color}">${s.label}</span>`).join('')}
       </div>
 
-      <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:14px;">
-        <div class="search-bar" style="flex:1;min-width:240px;margin-bottom:0;">
+      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:14px;">
+        <div class="search-bar" style="flex:1;min-width:220px;margin-bottom:0;">
           <span class="search-icon">${icon('search', 'sm')}</span>
           <input type="text" id="recruit-search" placeholder="Tìm tên, mã APP, email, SĐT, vị trí..."/>
         </div>
-        ${canManageAll ? `<select id="recruit-dept-filter" class="input" style="max-width:230px;min-width:180px;"><option value="">Tất cả phòng ban</option>${DEPT_LIST.map(d => `<option value="${esc(d)}">${esc(d)}</option>`).join('')}</select>` : ''}
+        <div id="recruit-smart-filters" style="display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap;">
+          <button type="button" class="rc-filter-dashed" data-smart="duplicates" id="sf-duplicates" style="display:inline-flex;align-items:center;gap:5px;height:34px;padding:0 10px;border-radius:8px;border:1px dashed #CBD5E1;background:#fff;color:#475569;font-size:12px;font-weight:500;cursor:pointer;">${icon('users', 'xs')} <span>Trùng lặp</span> <span class="sf-cnt" style="font-variant-numeric:tabular-nums;font-weight:600;">0</span></button>
+          <button type="button" class="rc-filter-dashed" data-smart="shortlisted" id="sf-shortlisted" style="display:inline-flex;align-items:center;gap:5px;height:34px;padding:0 10px;border-radius:8px;border:1px dashed #CBD5E1;background:#fff;color:#475569;font-size:12px;font-weight:500;cursor:pointer;">${icon('badgeCheck', 'xs')} <span>Shortlisted</span> <span class="sf-cnt" style="font-variant-numeric:tabular-nums;font-weight:600;">0</span></button>
+          <button type="button" class="rc-filter-dashed" data-smart="auto_reject_pending" id="sf-pending-reject" style="display:inline-flex;align-items:center;gap:5px;height:34px;padding:0 10px;border-radius:8px;border:1px dashed #CBD5E1;background:#fff;color:#475569;font-size:12px;font-weight:500;cursor:pointer;">${icon('clock', 'xs')} <span>Chờ từ chối</span> <span class="sf-cnt" style="font-variant-numeric:tabular-nums;font-weight:600;">0</span></button>
+        </div>
+        ${canManageAll ? `<select id="recruit-dept-filter" class="input" style="max-width:210px;min-width:160px;"><option value="">Tất cả phòng ban</option>${DEPT_LIST.map(d => `<option value="${esc(d)}">${esc(d)}</option>`).join('')}</select>` : ''}
       </div>
 
       <div id="recruit-list">${loadingHTML()}</div>
     `;
+
+    let activeSmartFilter = '';
+    const updateSmartFilterUI = () => {
+      document.querySelectorAll('#recruit-smart-filters [data-smart]').forEach(btn => {
+        const isActive = btn.dataset.smart === activeSmartFilter;
+        btn.style.borderStyle = isActive ? 'solid' : 'dashed';
+        btn.style.borderColor = isActive ? '#0F172A' : '#CBD5E1';
+        btn.style.background = isActive ? '#F1F5F9' : '#FFFFFF';
+        btn.style.color = isActive ? '#0F172A' : '#475569';
+      });
+    };
+
+    document.getElementById('recruit-smart-filters')?.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-smart]');
+      if (!btn) return;
+      activeSmartFilter = activeSmartFilter === btn.dataset.smart ? '' : btn.dataset.smart;
+      updateSmartFilterUI();
+      currentPage = 1;
+      loadCandidates(false, activeSmartFilter);
+    });
 
     document.getElementById('recruit-filter').addEventListener('click', (e) => {
       const chip = e.target.closest('.filter-chip');
@@ -159,15 +255,15 @@ export async function renderRecruitment(el, me) {
       document.querySelectorAll('#recruit-filter .filter-chip').forEach(c => c.classList.remove('active'));
       chip.classList.add('active');
       currentPage = 1;
-      loadCandidates(false);
+      loadCandidates(false, activeSmartFilter);
     });
-    document.getElementById('recruit-search').addEventListener('input', () => { currentPage = 1; loadCandidates(false); });
-    document.getElementById('recruit-dept-filter')?.addEventListener('change', () => { currentPage = 1; loadCandidates(false); });
+    document.getElementById('recruit-search').addEventListener('input', () => { currentPage = 1; loadCandidates(false, activeSmartFilter); });
+    document.getElementById('recruit-dept-filter')?.addEventListener('change', () => { currentPage = 1; loadCandidates(false, activeSmartFilter); });
 
-    await loadCandidates(true);
+    await loadCandidates(true, activeSmartFilter);
   }
 
-  async function loadCandidates(forceFetch = true) {
+  async function loadCandidates(forceFetch = true, smartFilter = '') {
     const listEl = document.getElementById('recruit-list');
     if (!listEl) return;
 
@@ -205,15 +301,31 @@ export async function renderRecruitment(el, me) {
         }
       }
 
+      // Update smart filter counters
+      const dupCnt = allCandidates.filter(c => Number(c.duplicate_count) > 1).length;
+      const slCnt = allCandidates.filter(c => c.shortlist_status === 'shortlisted').length;
+      const prCnt = allCandidates.filter(c => c.shortlist_status === 'auto_reject_pending').length;
+      const setCnt = (id, val) => { const el = document.querySelector(`#${id} .sf-cnt`); if (el) el.textContent = String(val); };
+      setCnt('sf-duplicates', dupCnt);
+      setCnt('sf-shortlisted', slCnt);
+      setCnt('sf-pending-reject', prCnt);
+
       const stageFilter = document.querySelector('#recruit-filter .filter-chip.active')?.dataset.stage || '';
       const searchFilter = (document.getElementById('recruit-search')?.value || '').toLowerCase();
       const deptFilter = document.getElementById('recruit-dept-filter')?.value || '';
 
       let filtered = allCandidates;
       if (stageFilter) filtered = filtered.filter(c => normalizeStageKey(c.stage) === stageFilter);
+      if (smartFilter === 'duplicates') filtered = filtered.filter(c => Number(c.duplicate_count) > 1);
+      else if (smartFilter === 'shortlisted') filtered = filtered.filter(c => c.shortlist_status === 'shortlisted');
+      else if (smartFilter === 'auto_reject_pending') filtered = filtered.filter(c => c.shortlist_status === 'auto_reject_pending');
       filtered = filterBySearch(filtered, searchFilter, ['name', 'application_code', 'position', 'email', 'phone']);
       if (deptFilter) filtered = filterByDepartment(filtered, deptFilter, ['department']);
-      filtered = sortVietnameseNames(filtered, 'name');
+      // Preserve duplicate cluster adjacency: only sort by name when no duplicate clusters exist
+      const hasDupClusters = filtered.some(c => Number(c.duplicate_count) > 1);
+      if (!hasDupClusters) {
+        filtered = sortVietnameseNames(filtered, 'name');
+      }
 
       const pageData = paginateRows(filtered, currentPage);
       currentPage = pageData.page;
@@ -225,13 +337,53 @@ export async function renderRecruitment(el, me) {
 
       listEl.innerHTML = `
         <style>
-          .recruit-table-wrap { background:#fff; border:1px solid #E2E8F0; border-radius:14px; overflow:hidden; }
+          .recruit-table-wrap { background:#fff; border:1px solid #E2E8F0; border-radius:12px; overflow:hidden; }
           .recruit-grid-table { width:100%; border-collapse:collapse; text-align:left; font-size:13px; }
-          .recruit-grid-table thead th { background:#F8FAFC; color:#64748B; font-size:11.5px; font-weight:700; text-transform:uppercase; letter-spacing:0.04em; padding:11px 14px; border-bottom:1px solid #E2E8F0; white-space:nowrap; }
+          .recruit-grid-table thead th { background:#F8FAFC; color:#64748B; font-size:11px; font-weight:600; text-transform:uppercase; letter-spacing:0.04em; padding:10px 10px; border-bottom:1px solid #E2E8F0; white-space:nowrap; }
           .recruit-grid-table tbody tr { border-bottom:1px solid #F1F5F9; transition:background 0.12s ease; }
           .recruit-grid-table tbody tr:last-child { border-bottom:none; }
           .recruit-grid-table tbody tr:hover { background:#F8FAFC; }
-          .recruit-grid-table tbody td { padding:12px 14px; vertical-align:top; }
+          .recruit-grid-table tbody tr.rc-row-dup { background:#FFFBEB; }
+          .recruit-grid-table tbody tr.rc-row-dup:hover { background:#FEF3C7; }
+          .recruit-grid-table tbody tr.rc-row-dup td:first-child { box-shadow:inset 3px 0 0 #F59E0B; }
+          .recruit-grid-table tbody tr.rc-row-dup-sub { border-top:1px dashed #FDE68A; }
+          .recruit-grid-table tbody tr.rc-row-dup-sub td:first-child { padding-left:22px; }
+          .recruit-grid-table tbody tr.rc-row-auto-reject { background:#FEF2F2; }
+          .recruit-grid-table tbody tr.rc-row-auto-reject:hover { background:#FEE2E2; }
+          .recruit-grid-table tbody tr.rc-row-auto-reject td:first-child { box-shadow:inset 3px 0 0 #EF4444; }
+          .recruit-grid-table tbody td { padding:11px 10px; vertical-align:top; }
+          .rc-badge { display:inline-flex; align-items:center; gap:4px; height:20px; padding:0 8px; border-radius:9999px; font-size:11px; font-weight:600; line-height:1; white-space:nowrap; border:1px solid transparent; }
+          .rc-badge .app-icon { width:12px; height:12px; flex-shrink:0; }
+          .rc-badge-outline { background:#FFFFFF; color:#334155; border-color:#E2E8F0; }
+          .rc-badge-secondary { background:#F1F5F9; color:#475569; border-color:#E2E8F0; }
+          .rc-badge-success { background:#ECFDF5; color:#047857; border-color:#D1FAE5; }
+          .rc-badge-warning { background:#FFFBEB; color:#B45309; border-color:#FDE68A; }
+          .rc-badge-danger { background:#FEF2F2; color:#B91C1C; border-color:#FECACA; }
+          .rc-meta-inline { display:inline-flex; align-items:center; flex-wrap:wrap; gap:4px 5px; font-size:11.5px; font-weight:500; line-height:1.35; }
+          .rc-meta-inline .app-icon { width:13px; height:13px; flex-shrink:0; }
+          .rc-dot { width:6px; height:6px; border-radius:9999px; flex-shrink:0; display:inline-block; }
+          .rc-cv-link { display:inline-flex; align-items:center; gap:5px; height:24px; padding:0 8px; border-radius:6px; border:1px solid #E2E8F0; background:#F8FAFC; color:#334155; font-size:11.5px; font-weight:500; text-decoration:none; max-width:180px; transition:background 0.12s, border-color 0.12s, color 0.12s; }
+          .rc-cv-link:hover { background:#FFFFFF; border-color:#CBD5E1; color:#0F172A; }
+          .rc-cv-link span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+          .rc-ai-trigger { border:none; background:none; padding:0; cursor:pointer; display:inline-flex; align-items:center; border-radius:9999px; transition:opacity 0.12s; }
+          .rc-ai-trigger:hover { opacity:0.82; }
+          .rc-ai-summary { font-size:12px; color:#64748B; line-height:1.45; max-width:270px; overflow:hidden; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; cursor:pointer; transition:color 0.12s; }
+          .rc-ai-summary:hover { color:#0F172A; }
+          .rc-btn-outline { height:30px; padding:0 11px; border-radius:7px; border:1px solid #E2E8F0; background:#FFFFFF; color:#0F172A; font-size:12.5px; font-weight:500; display:inline-flex; align-items:center; gap:5px; cursor:pointer; transition:background 0.12s, border-color 0.12s; white-space:nowrap; }
+          .rc-btn-outline:hover { background:#F8FAFC; border-color:#CBD5E1; }
+          .rc-btn-outline-xs { height:24px; padding:0 8px; border-radius:6px; border:1px solid #E2E8F0; background:#FFFFFF; color:#334155; font-size:11.5px; font-weight:500; display:inline-flex; align-items:center; gap:4px; cursor:pointer; transition:background 0.12s, border-color 0.12s; white-space:nowrap; }
+          .rc-btn-outline-xs:hover { background:#F8FAFC; border-color:#CBD5E1; color:#0F172A; }
+          .rc-btn-ghost-icon { width:30px; height:30px; border-radius:7px; border:1px solid transparent; background:transparent; color:#64748B; display:inline-flex; align-items:center; justify-content:center; cursor:pointer; transition:background 0.12s, color 0.12s; }
+          .rc-btn-ghost-icon:hover, .rc-btn-ghost-icon[aria-expanded="true"] { background:#F1F5F9; color:#0F172A; }
+          .rc-dropdown-menu { position:fixed; z-index:1200; min-width:188px; padding:4px; border-radius:8px; background:#FFFFFF; border:1px solid #E2E8F0; box-shadow:0 10px 25px -5px rgba(15,23,42,0.12), 0 4px 10px -4px rgba(15,23,42,0.06); }
+          .rc-menu-item { width:100%; height:32px; padding:0 8px; border:none; border-radius:5px; background:transparent; color:#0F172A; font-size:13px; font-weight:500; display:flex; align-items:center; gap:8px; cursor:pointer; text-align:left; text-decoration:none; transition:background 0.1s; box-sizing:border-box; }
+          .rc-menu-item:hover:not(:disabled) { background:#F1F5F9; }
+          .rc-menu-item:disabled { opacity:0.45; cursor:not-allowed; }
+          .rc-menu-item .app-icon { width:14px; height:14px; color:#64748B; flex-shrink:0; }
+          .rc-menu-item-danger { color:#DC2626; }
+          .rc-menu-item-danger .app-icon { color:#DC2626; }
+          .rc-menu-item-danger:hover:not(:disabled) { background:#FEF2F2; }
+          .rc-menu-sep { height:1px; background:#F1F5F9; margin:4px -4px; }
           .recruit-mobile-cards { display:none; }
           @media (max-width: 900px) {
             .recruit-table-wrap { display:none; }
@@ -244,10 +396,10 @@ export async function renderRecruitment(el, me) {
               <thead>
                 <tr>
                   <th style="width:23%;">Ứng viên</th>
-                  <th style="width:21%;">Vị trí &amp; CV</th>
-                  <th style="width:22%;">AI Gemini &amp; Ngân sách</th>
+                  <th style="width:20%;">Vị trí &amp; CV</th>
+                  <th style="width:24%;">AI Gemini &amp; Ngân sách</th>
                   <th style="width:14%;">Trạng thái &amp; Gmail</th>
-                  <th style="width:11%;">Ngày nộp / PV</th>
+                  <th style="width:10%;">Ngày nộp / PV</th>
                   <th style="width:9%;text-align:right;">Thao tác</th>
                 </tr>
               </thead>
@@ -259,74 +411,84 @@ export async function renderRecruitment(el, me) {
                   const cvLabel = c.cv_original_filename ? c.cv_original_filename.slice(0, 22) : 'Xem CV';
                   const hasSalary = Boolean(String(c.expected_salary || '').trim());
                   const overBudget = Number(c.salary_over_budget) === 1;
-                  const budgetBadge = overBudget
-                    ? `<span style="display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border-radius:999px;background:#FEF3C7;color:#B45309;border:1px solid #F59E0B;font-size:11px;font-weight:700;">Vượt trần BGĐ</span>`
+                  const budgetLineHTML = overBudget
+                    ? `<span class="rc-meta-inline" style="color:#B45309;"><span class="rc-dot" style="background:#F59E0B;"></span><span>Vượt trần BGĐ</span>${hasSalary ? `<span style="color:#94A3B8;">·</span><span style="color:#334155;font-variant-numeric:tabular-nums;">Kỳ vọng: <strong>${esc(c.expected_salary)}</strong></span>` : ''}</span>`
                     : (hasSalary
-                      ? `<span style="display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border-radius:999px;background:#ECFDF5;color:#047857;border:1px solid #A7F3D0;font-size:11px;font-weight:700;">Trong ngân sách</span>`
-                      : `<span style="font-size:11px;color:#94A3B8;">Lương thỏa thuận</span>`);
+                      ? `<span class="rc-meta-inline" style="color:#047857;"><span class="rc-dot" style="background:#10B981;"></span><span>Trong ngân sách</span><span style="color:#94A3B8;">·</span><span style="color:#334155;font-variant-numeric:tabular-nums;">Kỳ vọng: <strong>${esc(c.expected_salary)}</strong></span></span>`
+                      : `<span class="rc-meta-inline" style="color:#94A3B8;"><span>Lương thỏa thuận</span></span>`);
                   const aiHasScore = c.ai_fit_score !== null && c.ai_fit_score !== undefined && c.ai_fit_score !== '';
                   const aiHasError = c.ai_score_status === 'error' || Boolean(String(c.ai_score_error || '').trim());
                   const aiStatusHTML = aiHasScore
-                    ? `<button type="button" class="btn-view-ai-detail" data-id="${c.id}" style="border:none;background:none;padding:0;cursor:pointer;display:inline-flex;align-items:center;" title="Bấm để xem chi tiết đánh giá AI">${aiFitBadgeHTML(c.ai_fit_score, c.ai_recommendation)}</button> <button type="button" class="btn-view-ai-detail" data-id="${c.id}" style="padding:2px 7px;border-radius:6px;border:1px solid #DBEAFE;background:#EFF6FF;color:#1D4ED8;font-size:10.5px;font-weight:700;cursor:pointer;">Xem chi tiết</button> <button type="button" class="btn-ai-score" data-id="${c.id}" title="Chấm lại bằng AI" style="padding:2px 6px;border-radius:6px;border:1px solid #E2E8F0;background:#fff;color:#475569;font-size:10.5px;font-weight:600;cursor:pointer;">Chấm lại</button>`
+                    ? `<button type="button" class="rc-ai-trigger btn-view-ai-detail" data-id="${c.id}" title="Bấm để xem chi tiết đánh giá AI">${aiFitBadgeHTML(c.ai_fit_score, c.ai_recommendation)}</button>`
                     : aiHasError
-                      ? `<span style="display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border-radius:999px;background:#FEF2F2;color:#DC2626;border:1px solid #FECACA;font-size:11px;font-weight:700;">⚠ Lỗi Gemini</span> <button type="button" class="btn-ai-score" data-id="${c.id}" style="padding:2px 7px;border-radius:6px;border:1px solid #FECACA;background:#fff;color:#B91C1C;font-size:11px;font-weight:700;cursor:pointer;">Thử lại</button>`
-                      : `<span style="padding:2px 7px;border-radius:999px;background:#F1F5F9;color:#64748B;font-size:11px;font-weight:600;">Chưa chấm AI</span> <button type="button" class="btn-ai-score" data-id="${c.id}" style="padding:2px 8px;border-radius:6px;border:1px solid #FED7AA;background:#FFF7ED;color:#C2410C;font-size:11px;font-weight:700;cursor:pointer;">✨ Chấm Gemini</button>`;
+                      ? `<span class="rc-badge rc-badge-danger">${icon('triangleAlert', 'xs')} <span>Lỗi Gemini</span></span> <button type="button" class="rc-btn-outline-xs btn-ai-score" data-id="${c.id}">${icon('refreshCw', 'xs')} <span>Thử lại</span></button>`
+                      : `<span class="rc-badge rc-badge-secondary">Chưa chấm AI</span> <button type="button" class="rc-btn-outline-xs btn-ai-score" data-id="${c.id}">${icon('sparkles', 'xs')} <span>Chấm AI</span></button>`;
+                  const isDup = Number(c.duplicate_count) > 1;
+                  const isDupSub = isDup && !c.is_primary_in_cluster;
+                  const isPendingReject = c.shortlist_status === 'auto_reject_pending';
+                  const rowClasses = [
+                    isDup ? 'rc-row-dup' : '',
+                    isDupSub ? 'rc-row-dup-sub' : '',
+                    !isDup && isPendingReject ? 'rc-row-auto-reject' : '',
+                  ].filter(Boolean).join(' ');
+                  const dupBadge = isDup && c.is_primary_in_cluster
+                    ? `<span class="rc-badge rc-badge-warning" title="Phát hiện ${c.duplicate_count} hồ sơ có cùng Email hoặc SĐT — được gom cụm liên tiếp">${icon('users', 'xs')} <span>${esc(duplicateMatchLabel(c.duplicate_match_type, c.duplicate_count))}</span></span>`
+                    : (isDupSub ? `<span class="rc-badge rc-badge-outline" style="color:#B45309;border-color:#FDE68A;">Cùng cụm</span>` : '');
                   return `
-                    <tr>
+                    <tr class="${rowClasses}">
                       <td>
                         <div style="display:flex;align-items:flex-start;gap:10px;">
-                          <div style="width:34px;height:34px;border-radius:10px;background:#FFF3F0;color:#EE4D2D;font-weight:700;font-size:12px;display:flex;align-items:center;justify-content:center;flex-shrink:0;margin-top:2px;">${esc(initials)}</div>
+                          <div style="width:34px;height:34px;border-radius:9px;background:${isDup ? '#FEF3C7' : '#F8FAFC'};border:1px solid ${isDup ? '#FCD34D' : '#E2E8F0'};color:${isDup ? '#B45309' : '#334155'};font-weight:700;font-size:12px;display:flex;align-items:center;justify-content:center;flex-shrink:0;margin-top:1px;">${esc(initials)}</div>
                           <div style="min-width:0;">
                             <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-                              <span style="font-weight:700;color:#0F172A;font-size:13.5px;">${esc(c.name)}</span>
-                              ${c.application_code ? `<span style="padding:1px 6px;border-radius:5px;background:#FFF3F0;color:#EE4D2D;font-size:11px;font-weight:700;font-variant-numeric:tabular-nums;">${esc(c.application_code)}</span>` : ''}
+                              <span style="font-weight:600;color:#0F172A;font-size:13.5px;">${esc(c.name)}</span>
+                              ${c.application_code ? `<span class="rc-badge rc-badge-outline" style="font-variant-numeric:tabular-nums;">${esc(c.application_code)}</span>` : ''}
+                              ${dupBadge}
                             </div>
                             <div style="font-size:12px;color:#64748B;margin-top:2px;display:flex;flex-direction:column;gap:1px;">
                               ${c.email ? `<span style="overflow:hidden;text-overflow:ellipsis;">${esc(c.email)}</span>` : ''}
                               ${c.phone ? `<span style="font-variant-numeric:tabular-nums;">${esc(c.phone)}</span>` : ''}
                             </div>
-                            ${c.notes ? `<div style="margin-top:5px;font-size:11.5px;color:#64748B;font-style:italic;max-width:250px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${esc(c.notes)}">Ghi chú: ${esc(c.notes)}</div>` : ''}
+                            ${c.notes ? `<div style="margin-top:4px;font-size:11.5px;color:#64748B;font-style:italic;max-width:190px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${esc(c.notes)}">Ghi chú: ${esc(c.notes)}</div>` : ''}
                           </div>
                         </div>
                       </td>
                       <td>
-                        <div style="font-weight:600;color:#1E293B;line-height:1.35;">${esc(c.position || 'Chưa rõ vị trí')}</div>
-                        <div style="font-size:12px;color:#64748B;margin-top:3px;">${esc(c.department || '—')}</div>
-                        <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:6px;font-size:11.5px;color:#475569;align-items:center;">
-                          ${c.experience_years ? `<span style="padding:1px 6px;border-radius:4px;background:#F1F5F9;">${esc(c.experience_years)}</span>` : ''}
+                        <div style="font-weight:600;color:#0F172A;line-height:1.35;">${esc(c.position || 'Chưa rõ vị trí')}</div>
+                        <div style="font-size:12px;color:#64748B;margin-top:2px;">${esc(c.department || '—')}${c.experience_years ? ` · ${esc(c.experience_years)}` : ''}</div>
+                        <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:6px;align-items:center;">
                           ${cvHref
-                            ? `<a href="${esc(cvHref)}" target="_blank" rel="noopener" style="display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border-radius:6px;background:#FFF3F0;color:#EE4D2D;border:1px solid #FECACA;font-weight:700;font-size:11px;text-decoration:none;">${icon('fileText', 'xs')} <span>${esc(cvLabel)}</span></a>`
-                            : `<span style="font-size:11px;color:#94A3B8;">Chưa có CV</span>`}
+                            ? `<a href="${esc(cvHref)}" target="_blank" rel="noopener" class="rc-cv-link" title="${esc(c.cv_original_filename || 'Xem CV')}">${icon('fileText', 'xs')} <span>${esc(cvLabel)}</span></a>`
+                            : `<span style="font-size:11.5px;color:#94A3B8;">Chưa có CV</span>`}
                         </div>
                       </td>
                       <td>
                         <div style="display:flex;flex-direction:column;align-items:flex-start;gap:5px;">
-                          <div style="display:flex;flex-wrap:wrap;gap:5px;align-items:center;">
+                          <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;">
                             ${aiStatusHTML}
-                            ${budgetBadge}
                           </div>
-                          ${aiHasError ? `<div style="font-size:11px;line-height:1.4;color:#B91C1C;background:#FEF2F2;border:1px solid #FECACA;border-radius:6px;padding:4px 7px;max-width:270px;word-break:break-word;" title="${esc(c.ai_score_error)}">${esc(c.ai_score_error || 'Lỗi kết nối Gemini AI')}</div>` : ''}
-                          ${hasSalary ? `<div style="font-size:11.5px;color:#334155;">Kỳ vọng: <strong>${esc(c.expected_salary)}</strong></div>` : ''}
-                          ${c.alt_position_suggested ? `<div style="padding:2px 7px;border-radius:6px;background:#F5F3FF;color:#6D28D9;font-size:11px;font-weight:600;">Gợi ý: ${esc(c.alt_position_suggested)}</div>` : ''}
-                          ${c.ai_summary ? `<div class="btn-view-ai-detail" data-id="${c.id}" style="font-size:11.5px;color:#475569;line-height:1.4;max-width:260px;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;cursor:pointer;" title="Bấm để xem đầy đủ đánh giá AI">${esc(c.ai_summary)}</div>` : ''}
+                          ${shortlistMetaHTML(c)}
+                          ${budgetLineHTML}
+                          ${aiHasError ? `<div style="font-size:11px;line-height:1.4;color:#B91C1C;background:#FEF2F2;border:1px solid #FECACA;border-radius:6px;padding:4px 7px;max-width:210px;word-break:break-word;" title="${esc(c.ai_score_error)}">${esc(c.ai_score_error || 'Lỗi kết nối Gemini AI')}</div>` : ''}
+                          ${c.alt_position_suggested ? `<div style="font-size:11.5px;color:#6D28D9;font-weight:500;">Gợi ý: ${esc(c.alt_position_suggested)}</div>` : ''}
+                          ${c.ai_summary ? `<div class="rc-ai-summary btn-view-ai-detail" data-id="${c.id}" title="Bấm để xem chi tiết đánh giá AI">${esc(c.ai_summary)}</div>` : ''}
                         </div>
                       </td>
                       <td>
-                        <div style="display:flex;flex-direction:column;align-items:flex-start;gap:5px;">
-                          <span style="padding:3px 10px;border-radius:999px;background:${st.bg};color:${st.color};font-size:11.5px;font-weight:700;white-space:nowrap;">${esc(st.label)}</span>
+                        <div style="display:flex;flex-direction:column;align-items:flex-start;gap:6px;">
+                          <span class="rc-badge" style="background:${st.bg};color:${st.color};"><span class="rc-dot" style="background:${st.color};"></span><span>${esc(st.label)}</span></span>
                           ${emailBadgeHTML(c.email_status)}
                         </div>
                       </td>
                       <td style="font-size:12px;color:#475569;font-variant-numeric:tabular-nums;">
-                        ${c.apply_date ? `<div style="font-weight:600;color:#1E293B;">${fmtDate(c.apply_date)}</div>` : '<div>—</div>'}
+                        ${c.apply_date ? `<div style="font-weight:500;color:#0F172A;">${fmtDate(c.apply_date)}</div>` : '<div>—</div>'}
                         ${c.interview_at ? `<div style="margin-top:3px;color:#C2410C;font-weight:600;">PV: ${esc(c.interview_at)}</div>` : ''}
                         ${c.source ? `<div style="margin-top:2px;color:#64748B;font-size:11.5px;">${esc(c.source)}</div>` : ''}
                       </td>
                       <td style="text-align:right;white-space:nowrap;">
-                        <div style="display:inline-flex;align-items:center;gap:5px;justify-content:flex-end;">
-                          <button type="button" class="btn-secondary btn-sm btn-resend-mail" data-id="${c.id}" style="display:inline-flex;align-items:center;gap:4px;padding:5px 8px;" title="Gửi lại Gmail" ${!c.email ? 'disabled' : ''}>${icon('mail', 'xs')}</button>
-                          <button type="button" class="btn-secondary btn-sm btn-edit-cand" data-id="${c.id}" style="display:inline-flex;align-items:center;gap:4px;padding:5px 10px;">${icon('pencil', 'xs')} <span>Xử lý</span></button>
-                          ${canManageAll ? `<button type="button" class="btn-secondary btn-sm btn-del-cand" data-id="${c.id}" style="color:#DC2626;display:inline-flex;align-items:center;padding:5px 8px;" title="Xóa hồ sơ">${icon('trash2', 'xs')}</button>` : ''}
+                        <div style="display:inline-flex;align-items:center;gap:4px;justify-content:flex-end;">
+                          <button type="button" class="rc-btn-outline btn-edit-cand" data-id="${c.id}">Xử lý</button>
+                          <button type="button" class="rc-btn-ghost-icon btn-row-menu" data-id="${c.id}" aria-label="Thao tác khác" aria-haspopup="menu" aria-expanded="false" title="Thao tác khác">${icon('moreHorizontal', 'sm')}</button>
                         </div>
                       </td>
                     </tr>
@@ -369,73 +531,188 @@ export async function renderRecruitment(el, me) {
 
       bindPagination(listEl, (p) => { currentPage = p; loadCandidates(false); });
 
+      const runResendMail = async (id, triggerEl = null) => {
+        const origHtml = triggerEl?.innerHTML;
+        if (triggerEl) {
+          triggerEl.disabled = true;
+          triggerEl.textContent = 'Đang gửi...';
+        }
+        try {
+          const res = await api.resendCandidateEmail(id);
+          toast(res.ok ? 'Đã gửi Gmail cho ứng viên thành công!' : (res.error || 'Chưa gửi được Gmail'), res.ok ? 'success' : 'warning');
+          allCandidates = [];
+          await loadCandidates(true);
+        } catch (err) {
+          toast(err.message || 'Lỗi gửi Gmail', 'error');
+          if (triggerEl) {
+            triggerEl.disabled = false;
+            triggerEl.innerHTML = origHtml || `${icon('mail', 'xs')} <span>Gửi Gmail</span>`;
+          }
+        }
+      };
+
+      const runAiScore = async (id, triggerEl = null) => {
+        const origHtml = triggerEl?.innerHTML;
+        if (triggerEl) {
+          triggerEl.disabled = true;
+          triggerEl.textContent = 'Đang chấm...';
+        } else {
+          toast('Đang chấm điểm AI bằng Gemini...', 'info');
+        }
+        try {
+          const res = await api.scoreCandidateAi(id);
+          if (res.ok) {
+            toast(`Gemini đã chấm xong: ${res.ai_fit_score}/100 (${res.ai_recommendation})`, 'success');
+          } else {
+            toast(`Lỗi Gemini: ${res.ai_score_error || res.error || 'Không thể chấm điểm'}`, 'error');
+          }
+          allCandidates = [];
+          await loadCandidates(true);
+        } catch (err) {
+          toast(`Lỗi chấm điểm Gemini: ${err.message || 'Không rõ nguyên nhân'}`, 'error');
+          if (triggerEl) {
+            triggerEl.disabled = false;
+            triggerEl.innerHTML = origHtml;
+          }
+        }
+      };
+
+      const runDeleteCandidate = async (id) => {
+        if (!confirm('Xác nhận xóa hồ sơ ứng viên này?')) return;
+        try {
+          await api.deleteCandidate(id);
+          toast('Đã xóa hồ sơ ứng viên', 'success');
+          allCandidates = [];
+          await loadCandidates(true);
+        } catch (err) {
+          toast(err.message, 'error');
+        }
+      };
+
+      let activeMenuEl = null;
+      let activeMenuBtn = null;
+      const closeRowMenu = () => {
+        if (activeMenuEl) {
+          activeMenuEl.remove();
+          activeMenuEl = null;
+        }
+        if (activeMenuBtn) {
+          activeMenuBtn.setAttribute('aria-expanded', 'false');
+          activeMenuBtn = null;
+        }
+        document.removeEventListener('click', onDocClickCloseMenu);
+        document.removeEventListener('keydown', onEscCloseMenu);
+        window.removeEventListener('scroll', closeRowMenu, true);
+        window.removeEventListener('resize', closeRowMenu);
+      };
+      const onDocClickCloseMenu = (ev) => {
+        if (activeMenuEl && !activeMenuEl.contains(ev.target) && activeMenuBtn && !activeMenuBtn.contains(ev.target)) {
+          closeRowMenu();
+        }
+      };
+      const onEscCloseMenu = (ev) => {
+        if (ev.key === 'Escape') closeRowMenu();
+      };
+
+      listEl.querySelectorAll('.btn-row-menu').forEach(btn => {
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          const cand = allCandidates.find(x => Number(x.id) === Number(btn.dataset.id));
+          if (!cand) return;
+          if (activeMenuBtn === btn) {
+            closeRowMenu();
+            return;
+          }
+          closeRowMenu();
+
+          const aiHasScore = cand.ai_fit_score !== null && cand.ai_fit_score !== undefined && cand.ai_fit_score !== '';
+          const cvHref = cand.cv_storage_key ? `/api/candidates/${cand.id}/cv` : (cand.cv_url || '');
+          const menu = document.createElement('div');
+          menu.className = 'rc-dropdown-menu';
+          menu.setAttribute('role', 'menu');
+          menu.innerHTML = `
+            ${cand.shortlist_status === 'auto_reject_pending' ? `<button type="button" class="rc-menu-item" data-action="override-keep" role="menuitem" style="color:#047857;">${icon('badgeCheck', 'xs')} <span>Giữ lại (Hủy tự động loại)</span></button>` : ''}
+            ${aiHasScore ? `<button type="button" class="rc-menu-item" data-action="ai-detail" role="menuitem">${icon('eye', 'xs')} <span>Xem chi tiết AI</span></button>` : ''}
+            <button type="button" class="rc-menu-item" data-action="ai-score" role="menuitem">${icon(aiHasScore ? 'refreshCw' : 'sparkles', 'xs')} <span>${aiHasScore ? 'Chấm lại AI' : 'Chấm điểm AI'}</span></button>
+            <button type="button" class="rc-menu-item" data-action="resend-mail" role="menuitem" ${!cand.email ? 'disabled' : ''}>${icon('mail', 'xs')} <span>Gửi lại Gmail</span></button>
+            ${cvHref ? `<a href="${esc(cvHref)}" target="_blank" rel="noopener" class="rc-menu-item" data-action="open-cv" role="menuitem">${icon('externalLink', 'xs')} <span>Mở file CV</span></a>` : ''}
+            ${canManageAll ? `<div class="rc-menu-sep" role="separator"></div><button type="button" class="rc-menu-item rc-menu-item-danger" data-action="delete" role="menuitem">${icon('trash2', 'xs')} <span>Xóa hồ sơ</span></button>` : ''}
+          `;
+          document.body.appendChild(menu);
+
+          const rect = btn.getBoundingClientRect();
+          const mw = menu.offsetWidth || 188;
+          const mh = menu.offsetHeight || 160;
+          const left = Math.max(8, Math.min(window.innerWidth - mw - 8, rect.right - mw));
+          const spaceBelow = window.innerHeight - rect.bottom;
+          const top = spaceBelow >= mh + 8 ? rect.bottom + 4 : Math.max(8, rect.top - mh - 4);
+          menu.style.left = `${left}px`;
+          menu.style.top = `${top}px`;
+
+          activeMenuEl = menu;
+          activeMenuBtn = btn;
+          btn.setAttribute('aria-expanded', 'true');
+
+          menu.addEventListener('click', async (ev) => {
+            const item = ev.target.closest('[data-action]');
+            if (!item || item.disabled) return;
+            const action = item.dataset.action;
+            closeRowMenu();
+            if (action === 'override-keep') {
+              try {
+                await api.overrideCandidateShortlist(cand.id);
+                toast(`Đã giữ lại hồ sơ ${cand.name} và hủy lịch từ chối tự động`, 'success');
+                allCandidates = [];
+                await loadCandidates(true, smartFilter);
+              } catch (err) {
+                toast(err.message || 'Lỗi giữ lại hồ sơ', 'error');
+              }
+            } else if (action === 'ai-detail') {
+              openAiEvaluationModal(cand, () => { allCandidates = []; loadCandidates(true); });
+            } else if (action === 'ai-score') {
+              runAiScore(cand.id);
+            } else if (action === 'resend-mail') {
+              runResendMail(cand.id);
+            } else if (action === 'delete') {
+              runDeleteCandidate(cand.id);
+            }
+          });
+
+          setTimeout(() => {
+            document.addEventListener('click', onDocClickCloseMenu);
+            document.addEventListener('keydown', onEscCloseMenu);
+            window.addEventListener('scroll', closeRowMenu, true);
+            window.addEventListener('resize', closeRowMenu);
+          }, 0);
+        });
+      });
+
       listEl.querySelectorAll('.btn-edit-cand').forEach(btn => {
         btn.addEventListener('click', () => {
+          closeRowMenu();
           const cand = allCandidates.find(x => Number(x.id) === Number(btn.dataset.id));
           if (cand) openCandidateDrawer(cand, me, canManageAll, () => { allCandidates = []; loadCandidates(true); });
         });
       });
 
       listEl.querySelectorAll('.btn-resend-mail').forEach(btn => {
-        btn.addEventListener('click', async () => {
-          const id = Number(btn.dataset.id);
-          btn.disabled = true;
-          btn.textContent = 'Đang gửi...';
-          try {
-            const res = await api.resendCandidateEmail(id);
-            toast(res.ok ? 'Đã gửi Gmail cho ứng viên thành công!' : (res.error || 'Chưa gửi được Gmail'), res.ok ? 'success' : 'warning');
-            allCandidates = [];
-            await loadCandidates(true);
-          } catch (err) {
-            toast(err.message || 'Lỗi gửi Gmail', 'error');
-            btn.disabled = false;
-            btn.innerHTML = `${icon('mail', 'xs')} <span>Gửi Gmail</span>`;
-          }
-        });
+        btn.addEventListener('click', () => runResendMail(Number(btn.dataset.id), btn));
       });
 
       listEl.querySelectorAll('.btn-view-ai-detail').forEach(btn => {
         btn.addEventListener('click', () => {
+          closeRowMenu();
           const cand = allCandidates.find(x => Number(x.id) === Number(btn.dataset.id));
           if (cand) openAiEvaluationModal(cand, () => { allCandidates = []; loadCandidates(true); });
         });
       });
 
       listEl.querySelectorAll('.btn-ai-score').forEach(btn => {
-        btn.addEventListener('click', async () => {
-          const id = Number(btn.dataset.id);
-          const origHtml = btn.innerHTML;
-          btn.disabled = true;
-          btn.textContent = 'Đang chấm...';
-          try {
-            const res = await api.scoreCandidateAi(id);
-            if (res.ok) {
-              toast(`Gemini đã chấm xong: ${res.ai_fit_score}/100 (${res.ai_recommendation})`, 'success');
-            } else {
-              toast(`Lỗi Gemini: ${res.ai_score_error || res.error || 'Không thể chấm điểm'}`, 'error');
-            }
-            allCandidates = [];
-            await loadCandidates(true);
-          } catch (err) {
-            toast(`Lỗi chấm điểm Gemini: ${err.message || 'Không rõ nguyên nhân'}`, 'error');
-            btn.disabled = false;
-            btn.innerHTML = origHtml;
-          }
-        });
+        btn.addEventListener('click', () => runAiScore(Number(btn.dataset.id), btn));
       });
 
       listEl.querySelectorAll('.btn-del-cand').forEach(btn => {
-        btn.addEventListener('click', async () => {
-          if (!confirm('Xác nhận xóa hồ sơ ứng viên này?')) return;
-          try {
-            await api.deleteCandidate(Number(btn.dataset.id));
-            toast('Đã xóa hồ sơ ứng viên', 'success');
-            allCandidates = [];
-            await loadCandidates(true);
-          } catch (err) {
-            toast(err.message, 'error');
-          }
-        });
+        btn.addEventListener('click', () => runDeleteCandidate(Number(btn.dataset.id)));
       });
     } catch (err) {
       listEl.innerHTML = emptyHTML('triangleAlert', 'Không thể tải danh sách ứng viên', err.message);
@@ -1149,55 +1426,452 @@ function openCandidateForm(cand, me, canManageAll, onSaved) {
   });
 }
 
+function openBulkCvImportModal(me, onCompleted) {
+  openModal('Nhập hàng loạt CV & Kiểm thử hiệu năng (Bulk Test)', `
+    <div id="bulk-cv-root" style="display:flex;flex-direction:column;gap:14px;">
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;align-items:end;">
+        <div>
+          <label class="field-label" style="font-size:12px;">Vị trí ứng tuyển áp dụng</label>
+          <select id="bulk-job-select" class="input" style="width:100%;height:36px;">
+            <option value="">Đang tải danh sách vị trí...</option>
+          </select>
+        </div>
+        <div>
+          <label class="field-label" style="font-size:12px;">Luồng chạy song song</label>
+          <select id="bulk-concurrency" class="input" style="width:100%;height:36px;">
+            <option value="1">1 luồng (Tuần tự)</option>
+            <option value="3" selected>3 luồng (Khuyên dùng)</option>
+            <option value="5">5 luồng (Stress test)</option>
+          </select>
+        </div>
+      </div>
+
+      <div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap;padding:8px 12px;border-radius:8px;background:#F8FAFC;border:1px solid #E2E8F0;font-size:12.5px;color:#334155;">
+        <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;font-weight:500;">
+          <input type="checkbox" id="bulk-run-ai" checked/>
+          <span>Chấm điểm AI + Sàng lọc tự động ngay khi tải lên</span>
+        </label>
+        <span style="color:#64748B;font-size:11.5px;">(Chế độ Bulk Test mặc định không gửi Gmail thật để tránh spam)</span>
+      </div>
+
+      <div id="bulk-dropzone" style="border:1.5px dashed #CBD5E1;border-radius:10px;padding:18px 16px;text-align:center;background:#F8FAFC;cursor:pointer;transition:border-color 0.15s, background 0.15s;">
+        <input id="bulk-file-input" type="file" multiple accept=".pdf,.doc,.docx,.png,.jpg,.jpeg,.webp,application/pdf,image/*" style="display:none;"/>
+        <div style="display:inline-flex;align-items:center;justify-content:center;width:36px;height:36px;border-radius:9px;background:#FFFFFF;border:1px solid #E2E8F0;color:#334155;margin-bottom:8px;">${icon('upload', 'sm')}</div>
+        <div style="font-size:13.5px;font-weight:600;color:#0F172A;">Kéo thả nhiều tệp CV vào đây hoặc bấm để chọn (PDF, DOC, DOCX, PNG, JPG)</div>
+        <div style="font-size:12px;color:#64748B;margin-top:3px;">Hỗ trợ chọn cùng lúc 24+ tệp CV (kể cả ảnh chụp CV cho AI Vision đọc) · Tối đa 10 MB / tệp</div>
+      </div>
+
+      <div id="bulk-telemetry" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(115px,1fr));gap:8px;">
+        <div style="padding:10px 12px;border-radius:8px;border:1px solid #E2E8F0;background:#fff;">
+          <div style="font-size:11px;color:#64748B;font-weight:500;">Tiến độ</div>
+          <div id="bt-progress-text" style="font-size:16px;font-weight:700;color:#0F172A;font-variant-numeric:tabular-nums;margin-top:2px;">0 / 0</div>
+        </div>
+        <div style="padding:10px 12px;border-radius:8px;border:1px solid #E2E8F0;background:#fff;">
+          <div style="font-size:11px;color:#64748B;font-weight:500;">Tổng thời gian</div>
+          <div id="bt-elapsed" style="font-size:16px;font-weight:700;color:#0F172A;font-variant-numeric:tabular-nums;margin-top:2px;">0.00s</div>
+        </div>
+        <div style="padding:10px 12px;border-radius:8px;border:1px solid #E2E8F0;background:#fff;">
+          <div style="font-size:11px;color:#64748B;font-weight:500;">Tốc độ TB / CV</div>
+          <div id="bt-avg" style="font-size:16px;font-weight:700;color:#0F172A;font-variant-numeric:tabular-nums;margin-top:2px;">—</div>
+        </div>
+        <div style="padding:10px 12px;border-radius:8px;border:1px solid #E2E8F0;background:#fff;">
+          <div style="font-size:11px;color:#64748B;font-weight:500;">Kết quả</div>
+          <div id="bt-counts" style="font-size:14px;font-weight:700;color:#047857;font-variant-numeric:tabular-nums;margin-top:4px;">0 OK · 0 Lỗi</div>
+        </div>
+      </div>
+
+      <div style="height:6px;border-radius:9999px;background:#F1F5F9;overflow:hidden;">
+        <div id="bt-bar" style="height:100%;width:0%;background:#EE4D2D;transition:width 0.18s ease;"></div>
+      </div>
+
+      <div id="bulk-file-table-wrap" style="border:1px solid #E2E8F0;border-radius:8px;max-height:240px;overflow-y:auto;background:#fff;">
+        <table style="width:100%;border-collapse:collapse;font-size:12px;text-align:left;">
+          <thead>
+            <tr style="background:#F8FAFC;color:#64748B;border-bottom:1px solid #E2E8F0;position:sticky;top:0;">
+              <th style="padding:7px 10px;font-weight:600;">Tệp CV</th>
+              <th style="padding:7px 8px;font-weight:600;width:72px;">Size</th>
+              <th style="padding:7px 8px;font-weight:600;width:82px;">Upload</th>
+              <th style="padding:7px 8px;font-weight:600;width:82px;">AI</th>
+              <th style="padding:7px 10px;font-weight:600;width:140px;text-align:right;">Trạng thái</th>
+            </tr>
+          </thead>
+          <tbody id="bulk-file-tbody">
+            <tr><td colspan="5" style="padding:18px;text-align:center;color:#94A3B8;">Chưa chọn tệp CV nào. Hãy kéo thả hoặc bấm vào khung bên trên.</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;padding-top:4px;">
+        <button type="button" id="btn-bulk-clear" class="btn-secondary btn-sm" style="height:32px;">Xóa danh sách</button>
+        <div style="display:flex;align-items:center;gap:8px;">
+          <button type="button" id="btn-bulk-stop" class="btn-secondary btn-sm" style="height:32px;display:none;color:#DC2626;">Dừng</button>
+          <button type="button" id="btn-bulk-close" class="btn-secondary btn-sm" style="height:32px;">Đóng</button>
+          <button type="button" id="btn-bulk-start" class="btn-primary btn-sm" style="height:32px;" disabled>Bắt đầu test (0 CV)</button>
+        </div>
+      </div>
+    </div>
+  `);
+
+  let selectedFiles = [];
+  let running = false;
+  let stopRequested = false;
+  let finishedAny = false;
+
+  const jobSelect = document.getElementById('bulk-job-select');
+  const dropzone = document.getElementById('bulk-dropzone');
+  const fileInput = document.getElementById('bulk-file-input');
+  const tbody = document.getElementById('bulk-file-tbody');
+  const btnStart = document.getElementById('btn-bulk-start');
+  const btnStop = document.getElementById('btn-bulk-stop');
+  const btnClear = document.getElementById('btn-bulk-clear');
+  const btnClose = document.getElementById('btn-bulk-close');
+  const progressText = document.getElementById('bt-progress-text');
+  const elapsedEl = document.getElementById('bt-elapsed');
+  const avgEl = document.getElementById('bt-avg');
+  const countsEl = document.getElementById('bt-counts');
+  const barEl = document.getElementById('bt-bar');
+
+  api.getRecruitmentJobs().then(({ jobs = [] }) => {
+    if (!jobSelect) return;
+    if (!jobs.length) {
+      jobSelect.innerHTML = '<option value="">Mặc định (Chưa có tin tuyển dụng)</option>';
+      return;
+    }
+    jobSelect.innerHTML = jobs.map(j => `<option value="${j.id}">${esc(j.title)} — ${esc(j.department || '')}</option>`).join('');
+  }).catch(() => {
+    if (jobSelect) jobSelect.innerHTML = '<option value="">Mặc định</option>';
+  });
+
+  const fmtKb = (b) => b >= 1024 * 1024 ? `${(b / (1024 * 1024)).toFixed(1)} MB` : `${Math.max(1, Math.round(b / 1024))} KB`;
+
+  const renderFileRows = () => {
+    if (!tbody) return;
+    if (!selectedFiles.length) {
+      tbody.innerHTML = '<tr><td colspan="5" style="padding:18px;text-align:center;color:#94A3B8;">Chưa chọn tệp CV nào. Hãy kéo thả hoặc bấm vào khung bên trên.</td></tr>';
+      if (btnStart) { btnStart.disabled = true; btnStart.textContent = 'Bắt đầu test (0 CV)'; }
+      if (progressText) progressText.textContent = '0 / 0';
+      if (barEl) barEl.style.width = '0%';
+      return;
+    }
+    tbody.innerHTML = selectedFiles.map((f, idx) => `
+      <tr id="bf-row-${idx}" style="border-bottom:1px solid #F1F5F9;">
+        <td style="padding:7px 10px;font-weight:500;color:#0F172A;max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${esc(f.name)}">${esc(f.name)}</td>
+        <td style="padding:7px 8px;color:#64748B;font-variant-numeric:tabular-nums;">${fmtKb(f.size)}</td>
+        <td id="bf-up-${idx}" style="padding:7px 8px;color:#64748B;font-variant-numeric:tabular-nums;">—</td>
+        <td id="bf-ai-${idx}" style="padding:7px 8px;color:#64748B;font-variant-numeric:tabular-nums;">—</td>
+        <td id="bf-st-${idx}" style="padding:7px 10px;text-align:right;color:#64748B;">Chờ xử lý</td>
+      </tr>
+    `).join('');
+    if (btnStart) {
+      btnStart.disabled = running;
+      btnStart.textContent = `Bắt đầu test (${selectedFiles.length} CV)`;
+    }
+    if (progressText) progressText.textContent = `0 / ${selectedFiles.length}`;
+  };
+
+  const addFiles = (fileList) => {
+    if (running) return;
+    const valid = Array.from(fileList || []).filter(f => /\.(pdf|doc|docx|png|jpg|jpeg|webp)$/i.test(f.name));
+    if (!valid.length) {
+      toast('Chỉ hỗ trợ định dạng PDF, DOC, DOCX, PNG, JPG hoặc WEBP', 'warning');
+      return;
+    }
+    selectedFiles = [...selectedFiles, ...valid];
+    renderFileRows();
+  };
+
+  dropzone?.addEventListener('click', () => { if (!running) fileInput?.click(); });
+  fileInput?.addEventListener('change', (e) => { addFiles(e.target.files); fileInput.value = ''; });
+  dropzone?.addEventListener('dragover', (e) => {
+    e.preventDefault();
+    if (!running) { dropzone.style.borderColor = '#EE4D2D'; dropzone.style.background = '#FFF7F5'; }
+  });
+  dropzone?.addEventListener('dragleave', () => {
+    dropzone.style.borderColor = '#CBD5E1'; dropzone.style.background = '#F8FAFC';
+  });
+  dropzone?.addEventListener('drop', (e) => {
+    e.preventDefault();
+    dropzone.style.borderColor = '#CBD5E1'; dropzone.style.background = '#F8FAFC';
+    addFiles(e.dataTransfer?.files);
+  });
+
+  btnClear?.addEventListener('click', () => {
+    if (running) return;
+    selectedFiles = [];
+    renderFileRows();
+  });
+
+  btnStop?.addEventListener('click', () => {
+    stopRequested = true;
+    btnStop.disabled = true;
+    btnStop.textContent = 'Đang dừng...';
+  });
+
+  btnClose?.addEventListener('click', () => {
+    stopRequested = true;
+    closeModal();
+    if (finishedAny) onCompleted?.();
+  });
+
+  btnStart?.addEventListener('click', async () => {
+    if (running || !selectedFiles.length) return;
+    running = true;
+    stopRequested = false;
+    finishedAny = true;
+    btnStart.disabled = true;
+    btnClear.disabled = true;
+    btnStop.style.display = 'inline-flex';
+    btnStop.disabled = false;
+    btnStop.textContent = 'Dừng';
+
+    const concurrency = Math.max(1, Math.min(5, parseInt(document.getElementById('bulk-concurrency')?.value || '3', 10) || 3));
+    const runAi = document.getElementById('bulk-run-ai')?.checked ? '1' : '0';
+    const jobId = jobSelect?.value || '';
+    const total = selectedFiles.length;
+    let done = 0;
+    let okCount = 0;
+    let errCount = 0;
+    let sumTotalMs = 0;
+    let nextIdx = 0;
+    const tStart = performance.now();
+
+    const timer = setInterval(() => {
+      if (elapsedEl) elapsedEl.textContent = `${((performance.now() - tStart) / 1000).toFixed(2)}s`;
+    }, 100);
+
+    const updateTelemetry = () => {
+      if (progressText) progressText.textContent = `${done} / ${total}`;
+      if (barEl) barEl.style.width = `${Math.round((done / total) * 100)}%`;
+      if (avgEl) avgEl.textContent = done > 0 ? `${Math.round(sumTotalMs / done)} ms` : '—';
+      if (countsEl) {
+        countsEl.innerHTML = `<span style="color:#047857;">${okCount} OK</span> · <span style="color:${errCount ? '#DC2626' : '#64748B'};">${errCount} Lỗi</span>`;
+      }
+    };
+
+    const worker = async () => {
+      while (!stopRequested) {
+        const idx = nextIdx++;
+        if (idx >= total) break;
+        const file = selectedFiles[idx];
+        const stCell = document.getElementById(`bf-st-${idx}`);
+        const upCell = document.getElementById(`bf-up-${idx}`);
+        const aiCell = document.getElementById(`bf-ai-${idx}`);
+        if (stCell) stCell.innerHTML = '<span style="color:#2563EB;font-weight:600;">Đang xử lý...</span>';
+
+        const fd = new FormData();
+        fd.append('cv_file', file);
+        if (jobId) fd.append('job_opening_id', jobId);
+        fd.append('run_ai_score', runAi);
+        fd.append('source', 'Bulk CV Perf Test');
+
+        const tItem = performance.now();
+        try {
+          const res = await api.bulkUploadCandidateCv(fd);
+          const itemMs = Math.round(performance.now() - tItem);
+          sumTotalMs += itemMs;
+          okCount += 1;
+          if (upCell) upCell.textContent = `${res.upload_ms ?? itemMs} ms`;
+          if (aiCell) aiCell.textContent = runAi === '1' ? `${res.ai_ms ?? 0} ms` : 'Tắt';
+          const aiScore = res.ai_result?.ai_fit_score;
+          const aiBadge = aiScore !== undefined && aiScore !== null
+            ? `<span style="color:#047857;font-weight:600;">✓ ${aiScore}/100</span>`
+            : `<span style="color:#047857;font-weight:600;">✓ ${esc(res.application_code || 'OK')}</span>`;
+          if (stCell) stCell.innerHTML = aiBadge;
+        } catch (err) {
+          sumTotalMs += Math.round(performance.now() - tItem);
+          errCount += 1;
+          if (stCell) stCell.innerHTML = `<span style="color:#DC2626;font-weight:600;" title="${esc(err?.message || 'Lỗi')}">✕ Lỗi</span>`;
+        } finally {
+          done += 1;
+          updateTelemetry();
+        }
+      }
+    };
+
+    await Promise.all(Array.from({ length: Math.min(concurrency, total) }, () => worker()));
+    clearInterval(timer);
+    if (elapsedEl) elapsedEl.textContent = `${((performance.now() - tStart) / 1000).toFixed(2)}s`;
+    running = false;
+    btnStop.style.display = 'none';
+    btnClear.disabled = false;
+    btnStart.disabled = false;
+    btnStart.textContent = `Chạy lại (${total} CV)`;
+    btnClose.textContent = 'Đóng & Xem bảng ứng viên';
+    toast(`Hoàn tất Bulk Test: ${okCount}/${total} CV thành công trong ${((performance.now() - tStart) / 1000).toFixed(2)}s`, errCount ? 'warning' : 'success');
+  });
+}
+
+function buildAiMatchingRadarSVG(overallScore, axisItems) {
+  const size = 300;
+  const cx = 150;
+  const cy = 150;
+  const maxR = 86;
+  const rings = [25, 50, 75, 100];
+  const n = axisItems.length;
+
+  const pt = (idx, pct, extraR = 0) => {
+    const angle = (-Math.PI / 2) + (idx * 2 * Math.PI) / n;
+    const r = (maxR * Math.max(8, Math.min(100, pct))) / 100 + extraR;
+    return [cx + r * Math.cos(angle), cy + r * Math.sin(angle)];
+  };
+
+  // Sharp octagonal spider web rings (distinct NetViet Enterprise style)
+  const webPolygons = rings.map((pct, idx) => {
+    const pts = axisItems.map((_, i) => pt(i, pct).map(v => v.toFixed(1)).join(',')).join(' ');
+    return `<polygon points="${pts}" fill="${idx === 3 ? '#FFF7F5' : 'none'}" fill-opacity="0.65" stroke="#E2E8F0" stroke-width="${idx === 3 ? '1.3' : '1'}" stroke-dasharray="${idx === 3 ? 'none' : '2 2'}"/>`;
+  }).join('');
+
+  const dataPoints = axisItems.map((it, i) => pt(i, it.score));
+  const polyPoints = dataPoints.map(p => p.map(v => v.toFixed(1)).join(',')).join(' ');
+
+  const spokesAndLabels = axisItems.map((it, i) => {
+    const [xEnd, yEnd] = pt(i, 100);
+    const [xLbl, yLbl] = pt(i, 100, 24);
+    const [vx, vy] = dataPoints[i];
+    const matched = it.score >= 60;
+    const anchor = Math.abs(xLbl - cx) < 12 ? 'middle' : (xLbl > cx ? 'start' : 'end');
+    const dy = yLbl < cy - 70 ? '-3' : (yLbl > cy + 70 ? '11' : '4');
+    return `
+      <line x1="${cx}" y1="${cy}" x2="${xEnd.toFixed(1)}" y2="${yEnd.toFixed(1)}" stroke="#E2E8F0" stroke-width="1"/>
+      <circle cx="${vx.toFixed(1)}" cy="${vy.toFixed(1)}" r="3.6" fill="${matched ? '#EE4D2D' : '#94A3B8'}" stroke="#FFFFFF" stroke-width="1.5"/>
+      <text x="${xLbl.toFixed(1)}" y="${yLbl.toFixed(1)}" dy="${dy}" text-anchor="${anchor}" font-size="10.5" font-weight="600" fill="#334155">${esc(it.label)}</text>
+    `;
+  }).join('');
+
+  return `
+    <svg viewBox="0 0 ${size} ${size}" style="width:100%;max-width:296px;height:auto;display:block;margin:0 auto;overflow:visible;" role="img" aria-label="Biểu đồ năng lực ứng viên ${overallScore}/100">
+      ${webPolygons}
+      <polygon points="${polyPoints}" fill="#EE4D2D" fill-opacity="0.18" stroke="#EE4D2D" stroke-width="2" stroke-linejoin="round"/>
+      ${spokesAndLabels}
+      <circle cx="${cx}" cy="${cy}" r="22" fill="#FFFFFF" stroke="#EE4D2D" stroke-width="2.2"/>
+      <text x="${cx}" y="${cy + 4}" text-anchor="middle" font-size="13" font-weight="800" fill="#EE4D2D" style="font-variant-numeric:tabular-nums;">${overallScore}%</text>
+    </svg>
+  `;
+}
+
 function openAiEvaluationModal(cand, onRescored) {
   const score = Number(cand.ai_fit_score ?? 0);
-  const scoreColor = score >= 80 ? '#047857' : score >= 60 ? '#B45309' : '#DC2626';
-  const scoreBg = score >= 80 ? '#ECFDF5' : score >= 60 ? '#FEF3C7' : '#FEF2F2';
   const skills = String(cand.ai_skills || '').split(',').map(s => s.trim()).filter(Boolean);
   const overBudget = Number(cand.salary_over_budget) === 1;
   const cvHref = cand.cv_storage_key ? `/api/candidates/${cand.id}/cv` : (cand.cv_url || '');
+  const cvDisplayName = cand.cv_original_filename || (cand.cv_url ? 'Link CV đính kèm' : 'Chưa đính kèm tệp CV');
 
-  openModal(`Chi tiết đánh giá AI — ${cand.name}`, `
+  let parsedCriteria = null;
+  if (cand.ai_criteria_json) {
+    try { parsedCriteria = JSON.parse(cand.ai_criteria_json); } catch (_) {}
+  }
+  const s = parsedCriteria?.scores || {};
+  const handsOn = cand.hands_on_months !== null && cand.hands_on_months !== undefined && cand.hands_on_months !== '' ? Number(cand.hands_on_months) : null;
+  const eduMap = { student: 'Đang là sinh viên', fresh_grad: 'Mới tốt nghiệp', graduated: 'Đã tốt nghiệp ĐH/CĐ', unknown: 'Chưa khai báo rõ' };
+  const eduLabel = eduMap[String(cand.education_status || 'unknown').toLowerCase()] || 'Chưa khai báo rõ';
+
+  const axisItems = [
+    { key: 'skills', label: 'Kỹ năng lõi', score: Number(s.skills ?? score) },
+    { key: 'relevant_experience', label: 'Thực chiến', score: Number(s.relevant_experience ?? (cand.has_relevant_experience === 0 ? 25 : score)) },
+    { key: 'experience_years', label: 'Thâm niên', score: Number(s.experience_years ?? (handsOn !== null ? Math.min(100, handsOn * 6) : Math.max(25, score - 10))) },
+    { key: 'industry', label: 'Chuyên môn', score: Number(s.industry ?? score) },
+    { key: 'job_title', label: 'Khớp vị trí', score: Number(s.job_title ?? score) },
+    { key: 'salary', label: 'Ngân sách', score: Number(s.salary ?? (overBudget ? 35 : 90)) },
+    { key: 'education', label: 'Học vấn', score: Number(s.education ?? (cand.education_status === 'student' ? 45 : 80)) },
+    { key: 'location', label: 'Khu vực', score: Number(s.location ?? 85) },
+  ];
+
+  const missingSkills = Array.isArray(parsedCriteria?.missing_skills) ? parsedCriteria.missing_skills : [];
+  const locationLabel = parsedCriteria?.location_label || 'TP. Hồ Chí Minh';
+  const verdictTone = score >= 75
+    ? { bg: '#ECFDF5', border: '#A7F3D0', color: '#047857', label: cand.ai_recommendation || 'Đề xuất phỏng vấn' }
+    : score >= 50
+      ? { bg: '#FFFBEB', border: '#FDE68A', color: '#B45309', label: cand.ai_recommendation || 'Cần cân nhắc thêm' }
+      : { bg: '#FEF2F2', border: '#FECACA', color: '#DC2626', label: cand.ai_recommendation || 'Chưa đạt yêu cầu' };
+
+  const metricBar = (label, valueText, pct, warn = false) => {
+    const barColor = warn ? '#EF4444' : (pct >= 75 ? '#10B981' : pct >= 50 ? '#F59E0B' : '#94A3B8');
+    return `
+      <div style="display:flex;flex-direction:column;gap:4px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:12px;">
+          <span style="color:#475569;font-weight:500;">${label}</span>
+          <span style="color:#0F172A;font-weight:600;font-variant-numeric:tabular-nums;">${valueText}</span>
+        </div>
+        <div style="height:5px;border-radius:9999px;background:#F1F5F9;overflow:hidden;">
+          <div style="height:100%;width:${Math.max(4, Math.min(100, pct))}%;background:${barColor};border-radius:9999px;"></div>
+        </div>
+      </div>
+    `;
+  };
+
+  openModal(`Phiếu Sàng lọc Năng lực AI — ${cand.name}`, `
     <div style="display:flex;flex-direction:column;gap:14px;">
-      <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 16px;border-radius:12px;background:${scoreBg};border:1px solid ${scoreColor}33;flex-wrap:wrap;">
-        <div>
-          <div style="font-size:12px;font-weight:700;color:${scoreColor};text-transform:uppercase;letter-spacing:0.04em;">Điểm phù hợp (AI Fit Score)</div>
-          <div style="font-size:26px;font-weight:800;color:${scoreColor};line-height:1.2;margin-top:2px;font-variant-numeric:tabular-nums;">${score}/100 <span style="font-size:14px;font-weight:700;">· ${esc(cand.ai_recommendation || 'Đang đánh giá')}</span></div>
-          ${cand.ai_scored_at ? `<div style="font-size:11.5px;color:#64748B;margin-top:4px;">Cập nhật lúc: ${esc(cand.ai_scored_at)}</div>` : ''}
+      <!-- Top HR Summary Strip -->
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:10px 14px;border-radius:10px;background:#F8FAFC;border:1px solid #E2E8F0;">
+        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+          <span style="display:inline-flex;align-items:center;gap:5px;height:24px;padding:0 10px;border-radius:9999px;background:${verdictTone.bg};border:1px solid ${verdictTone.border};color:${verdictTone.color};font-size:12px;font-weight:700;">
+            ${icon('sparkles', 'xs')} <span>${esc(verdictTone.label)}</span>
+          </span>
+          <span style="font-size:12.5px;color:#334155;">Vị trí: <strong>${esc(cand.position || '—')}</strong> · ${esc(cand.department || '—')}</span>
         </div>
-        <button type="button" id="btn-modal-rescore-ai" class="btn-secondary btn-sm" style="display:inline-flex;align-items:center;gap:5px;">✨ Chấm lại AI</button>
-      </div>
-
-      <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;font-size:13px;">
-        <div style="padding:10px 12px;border-radius:10px;background:#F8FAFC;border:1px solid #E2E8F0;">
-          <div style="font-size:11.5px;color:#64748B;font-weight:600;">Vị trí ứng tuyển</div>
-          <div style="font-weight:700;color:#0F172A;margin-top:2px;">${esc(cand.position || '—')}</div>
-          <div style="font-size:12px;color:#64748B;">${esc(cand.department || '—')} · ${esc(cand.experience_years || 'Chưa rõ KN')}</div>
-        </div>
-        <div style="padding:10px 12px;border-radius:10px;background:#F8FAFC;border:1px solid #E2E8F0;">
-          <div style="font-size:11.5px;color:#64748B;font-weight:600;">Ngân sách &amp; Lương kỳ vọng</div>
-          <div style="font-weight:700;color:${overBudget ? '#B45309' : '#047857'};margin-top:2px;">${overBudget ? 'Vượt trần ngân sách (Cần BGĐ duyệt)' : 'Trong ngân sách cho phép'}</div>
-          <div style="font-size:12px;color:#475569;">Kỳ vọng: <strong>${esc(cand.expected_salary || 'Thỏa thuận')}</strong></div>
+        <div style="font-size:11.5px;color:#64748B;font-variant-numeric:tabular-nums;">
+          ${cand.application_code ? `Mã: <strong>${esc(cand.application_code)}</strong>` : ''}${cand.ai_scored_at ? ` · Chấm lúc ${esc(cand.ai_scored_at)}` : ''}
         </div>
       </div>
 
-      <div style="padding:12px 14px;border-radius:10px;background:#FFFFFF;border:1px solid #E2E8F0;">
-        <div style="font-size:12px;font-weight:700;color:#334155;text-transform:uppercase;margin-bottom:6px;">Nhận xét chi tiết từ AI</div>
-        <div style="font-size:13.5px;line-height:1.65;color:#1E293B;white-space:pre-line;">${esc(cand.ai_summary || 'Chưa có tóm tắt chi tiết.')}</div>
-      </div>
-
-      ${skills.length ? `
-        <div>
-          <div style="font-size:12px;font-weight:700;color:#334155;text-transform:uppercase;margin-bottom:6px;">Kỹ năng nổi bật bóc tách</div>
-          <div style="display:flex;flex-wrap:wrap;gap:6px;">
-            ${skills.map(sk => `<span style="padding:3px 10px;border-radius:999px;background:#EFF6FF;color:#1D4ED8;border:1px solid #BFDBFE;font-size:12px;font-weight:600;">${esc(sk)}</span>`).join('')}
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(275px,1fr));gap:16px;align-items:start;">
+        <!-- Left: NetViet Octagonal Talent Radar -->
+        <div style="padding:16px;border-radius:12px;background:#FFFFFF;border:1px solid #E2E8F0;display:flex;flex-direction:column;align-items:center;gap:10px;">
+          <div style="width:100%;display:flex;align-items:center;justify-content:space-between;">
+            <span style="font-size:11.5px;font-weight:700;color:#0F172A;text-transform:uppercase;letter-spacing:0.04em;">Bản đồ năng lực (8 tiêu chí)</span>
+            <span style="font-size:11px;font-weight:600;color:#EE4D2D;background:#FFF3F0;border:1px solid #FECACA;padding:1px 7px;border-radius:9999px;">NetViet AI</span>
+          </div>
+          ${buildAiMatchingRadarSVG(score, axisItems)}
+          <div style="width:100%;display:flex;align-items:center;justify-content:space-between;gap:8px;padding-top:8px;border-top:1px solid #F1F5F9;">
+            <span style="font-size:11.5px;color:#64748B;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${esc(cvDisplayName)}">${icon('fileText', 'xs')} ${esc(cvDisplayName)}</span>
+            <button type="button" id="btn-modal-rescore-ai" class="rc-btn-outline" style="height:28px;font-size:12px;padding:0 10px;flex-shrink:0;">
+              ${icon('refreshCw', 'xs')} <span>Chấm lại AI</span>
+            </button>
           </div>
         </div>
-      ` : ''}
+
+        <!-- Right: HR Decision Scorecard -->
+        <div style="display:flex;flex-direction:column;gap:12px;max-height:400px;overflow-y:auto;padding-right:4px;">
+          <div style="font-size:11.5px;font-weight:700;color:#0F172A;text-transform:uppercase;letter-spacing:0.04em;padding-bottom:6px;border-bottom:1px solid #E2E8F0;">
+            Tiêu chí sàng lọc HCNS &amp; Trưởng phòng
+          </div>
+
+          <div style="display:flex;flex-direction:column;gap:9px;">
+            ${metricBar('Kỹ năng lõi theo JD', `${axisItems[0].score}%`, axisItems[0].score)}
+            ${metricBar('Kinh nghiệm thực chiến', cand.has_relevant_experience === 1 ? 'Đáp ứng' : cand.has_relevant_experience === 0 ? 'Chưa có' : `${axisItems[1].score}%`, axisItems[1].score, cand.has_relevant_experience === 0)}
+            ${metricBar('Ngân sách & Lương kỳ vọng', `${overBudget ? 'Vượt trần BGĐ' : 'Trong ngân sách'}${cand.expected_salary ? ` (${esc(cand.expected_salary)})` : ''}`, axisItems[5].score, overBudget)}
+            ${metricBar('Trình độ học vấn', esc(eduLabel), axisItems[6].score, cand.education_status === 'student')}
+            ${metricBar('Khu vực làm việc', esc(locationLabel), axisItems[7].score)}
+          </div>
+
+          ${skills.length ? `
+            <div style="display:flex;flex-direction:column;gap:6px;padding-top:8px;border-top:1px solid #F1F5F9;">
+              <div style="font-size:11px;font-weight:700;color:#047857;text-transform:uppercase;letter-spacing:0.04em;">Điểm mạnh đáp ứng JD (${skills.length})</div>
+              <div style="display:flex;flex-wrap:wrap;gap:5px;">
+                ${skills.map(sk => `<span class="rc-badge rc-badge-success">${esc(sk)}</span>`).join('')}
+              </div>
+            </div>
+          ` : ''}
+
+          ${missingSkills.length ? `
+            <div style="display:flex;flex-direction:column;gap:6px;padding-top:8px;border-top:1px solid #F1F5F9;">
+              <div style="font-size:11px;font-weight:700;color:#B45309;text-transform:uppercase;letter-spacing:0.04em;">Điểm cần kiểm chứng khi phỏng vấn (${missingSkills.length})</div>
+              <div style="display:flex;flex-wrap:wrap;gap:5px;">
+                ${missingSkills.map(sk => `<span class="rc-badge rc-badge-outline" style="color:#B45309;border-color:#FDE68A;background:#FFFBEB;">${esc(sk)}</span>`).join('')}
+              </div>
+            </div>
+          ` : ''}
+        </div>
+      </div>
+
+      <div style="padding:11px 14px;border-radius:10px;background:#F8FAFC;border:1px solid #E2E8F0;">
+        <div style="font-size:11.5px;font-weight:700;color:#334155;text-transform:uppercase;margin-bottom:4px;">Nhận xét &amp; Khuyến nghị cho nhà tuyển dụng</div>
+        <div style="font-size:13px;line-height:1.6;color:#1E293B;white-space:pre-line;">${esc(cand.ai_summary || 'Chưa có tóm tắt chi tiết.')}</div>
+      </div>
 
       ${cand.alt_position_suggested ? `
-        <div style="padding:10px 12px;border-radius:10px;background:#F5F3FF;border:1px solid #DDD6FE;font-size:13px;color:#5B21B6;">
-          <strong>Vị trí gợi ý phù hợp hơn:</strong> ${esc(cand.alt_position_suggested)}
+        <div style="padding:9px 12px;border-radius:8px;background:#FFF7F5;border:1px solid #FECACA;font-size:12.5px;color:#9A3412;">
+          <strong>Đề xuất điều chuyển vị trí phù hợp hơn:</strong> ${esc(cand.alt_position_suggested)}
         </div>
       ` : ''}
 
@@ -1226,12 +1900,12 @@ function openAiEvaluationModal(cand, onRescored) {
       } else {
         toast(`Lỗi chấm lại: ${res.ai_score_error || res.error}`, 'error');
         btn.disabled = false;
-        btn.textContent = '✨ Chấm lại AI';
+        btn.innerHTML = `${icon('refreshCw', 'xs')} <span>Chấm lại AI</span>`;
       }
     } catch (err) {
       toast(err.message || 'Lỗi chấm lại AI', 'error');
       btn.disabled = false;
-      btn.textContent = '✨ Chấm lại AI';
+      btn.innerHTML = `${icon('refreshCw', 'xs')} <span>Chấm lại AI</span>`;
     }
   });
 }
@@ -1286,6 +1960,42 @@ function openJobForm(onSaved, existingJob = null) {
           preset: 'req',
         })}
       </div>
+      <div style="border:1px solid #E2E8F0;border-radius:10px;padding:12px 14px;background:#F8FAFC;display:flex;flex-direction:column;gap:10px;">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+          <div>
+            <div style="font-size:13px;font-weight:600;color:#0F172A;">Sàng lọc tự động &amp; Hẹn giờ từ chối (n8n Wait)</div>
+            <div style="font-size:11.5px;color:#64748B;">Tự động gắn nhãn Shortlisted hoặc hẹn giờ gửi mail từ chối &amp; xóa cứng qua n8n Wait node.</div>
+          </div>
+          <label style="display:inline-flex;align-items:center;gap:6px;font-size:12.5px;font-weight:500;color:#0F172A;cursor:pointer;">
+            <input type="checkbox" id="jf-auto-screen" ${(existingJob?.auto_screen_enabled ?? 1) ? 'checked' : ''}/>
+            <span>Bật sàng lọc</span>
+          </label>
+        </div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+          <label style="display:inline-flex;align-items:center;gap:6px;font-size:12.5px;color:#334155;cursor:pointer;padding:6px 8px;border-radius:7px;background:#fff;border:1px solid #E2E8F0;">
+            <input type="checkbox" id="jf-reject-students" ${Number(existingJob?.reject_current_students || 0) === 1 ? 'checked' : ''}/>
+            <span>Loại sinh viên đang đi học</span>
+          </label>
+          <div>
+            <label class="field-label" style="font-size:11.5px;">KN thực chiến tối thiểu (tháng)</label>
+            <input id="jf-min-months" type="number" min="0" max="120" class="input" value="${Number(existingJob?.min_hands_on_months ?? 0)}" style="width:100%;height:34px;"/>
+          </div>
+        </div>
+        <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px;">
+          <div>
+            <label class="field-label" style="font-size:11.5px;">Shortlist khi AI Fit ≥</label>
+            <input id="jf-min-ai" type="number" min="0" max="100" class="input" value="${Number(existingJob?.min_ai_fit_shortlist ?? 75)}" style="width:100%;height:34px;"/>
+          </div>
+          <div>
+            <label class="field-label" style="font-size:11.5px;">Tự động loại khi AI Fit &lt;</label>
+            <input id="jf-max-reject" type="number" min="0" max="100" class="input" value="${Number(existingJob?.max_ai_fit_auto_reject ?? 40)}" style="width:100%;height:34px;"/>
+          </div>
+          <div>
+            <label class="field-label" style="font-size:11.5px;">Hẹn giờ từ chối (giờ)</label>
+            <input id="jf-delay-hours" type="number" min="0" max="168" class="input" value="${Number(existingJob?.auto_reject_delay_hours ?? 24)}" style="width:100%;height:34px;"/>
+          </div>
+        </div>
+      </div>
       <div style="display:flex;justify-content:flex-end;gap:8px;">
         <button type="button" class="btn-secondary btn-sm" id="jf-cancel">Hủy</button>
         <button type="submit" class="btn-primary btn-sm">${isEdit ? 'Lưu thay đổi' : 'Đăng tin tuyển dụng'}</button>
@@ -1306,6 +2016,12 @@ function openJobForm(onSaved, existingJob = null) {
       description: document.getElementById('jf-desc').value.trim(),
       requirements: document.getElementById('jf-req').value.trim(),
       status: existingJob?.status || 'open',
+      auto_screen_enabled: document.getElementById('jf-auto-screen')?.checked ? 1 : 0,
+      reject_current_students: document.getElementById('jf-reject-students')?.checked ? 1 : 0,
+      min_hands_on_months: Math.max(0, parseInt(document.getElementById('jf-min-months')?.value || '0', 10) || 0),
+      min_ai_fit_shortlist: Math.min(100, Math.max(0, parseInt(document.getElementById('jf-min-ai')?.value || '75', 10) || 75)),
+      max_ai_fit_auto_reject: Math.min(100, Math.max(0, parseInt(document.getElementById('jf-max-reject')?.value || '40', 10) || 40)),
+      auto_reject_delay_hours: Math.max(0, parseInt(document.getElementById('jf-delay-hours')?.value || '24', 10) || 0),
     };
     try {
       if (isEdit) {

@@ -5,9 +5,15 @@ import { json } from '../lib/response.js';
 import { isHcns, isBgd } from '../lib/roles.js';
 import { deptNormKey } from '../services/departments.service.js';
 import { recordAuditEvent } from '../services/audit-log.service.js';
+import { processEscalationStep } from '../services/approval-automation.service.js';
 import {
   ensureRecruitmentSchema,
   slugifyJobTitle,
+  normalizeEmail,
+  normalizePhone,
+  clusterDuplicateCandidates,
+  hardDeleteCandidate,
+  purgeExpiredAutoRejectedCandidates,
   generateApplicationCode,
   generateInboundApiKey,
   buildCandidateReplyEmail,
@@ -169,8 +175,8 @@ export async function handlePublicRecruitmentRoutes(request, env, path, ctx, { r
     if (cvFile) {
       const fName = String(cvFile.name || 'CV.pdf').trim();
       const ext = fName.toLowerCase().split('.').pop();
-      if (!['pdf', 'doc', 'docx'].includes(ext)) {
-        return json({ error: 'File CV chỉ hỗ trợ định dạng PDF, DOC hoặc DOCX' }, 400);
+      if (!['pdf', 'doc', 'docx', 'png', 'jpg', 'jpeg', 'webp'].includes(ext)) {
+        return json({ error: 'File CV chỉ hỗ trợ định dạng PDF, DOC, DOCX, PNG, JPG hoặc WEBP' }, 400);
       }
       if (cvFile.size > 10 * 1024 * 1024) {
         return json({ error: 'Dung lượng file CV không được vượt quá 10 MB' }, 400);
@@ -204,9 +210,9 @@ export async function handlePublicRecruitmentRoutes(request, env, path, ctx, { r
     const applicationCode = generateApplicationCode(candidateId);
     const budgetEval = evaluateSalaryBudget(expectedSalary, jobOpening?.salary_range || '', department);
 
-    // Save application_code & budget evaluation
-    await env.DB.prepare('UPDATE candidates SET application_code = ?, salary_over_budget = ? WHERE id = ?')
-      .bind(applicationCode, budgetEval.overBudget, candidateId)
+    // Save application_code, normalized contact keys & budget evaluation
+    await env.DB.prepare('UPDATE candidates SET application_code = ?, salary_over_budget = ?, email_normalized = ?, phone_normalized = ? WHERE id = ?')
+      .bind(applicationCode, budgetEval.overBudget, normalizeEmail(email), normalizePhone(phone), candidateId)
       .run();
 
     // Upload CV file to R2 if available, otherwise persist directly in D1 (candidate_cv_files)
@@ -608,6 +614,103 @@ export async function handlePublicRecruitmentRoutes(request, env, path, ctx, { r
     }, 201);
   }
 
+  // ── N8N WAIT NODE CALLBACK: AUTO-REJECT STATUS CHECK & HARD DELETE ───────
+  if (path === '/api/integrations/recruitment/auto-reject-complete' && request.method === 'POST') {
+    await ensureRecruitmentSchema(env);
+    const settings = await getAutomationSettings(env);
+    const providedKey = String(
+      request.headers.get('X-NetViet-Inbound-Key') ||
+      request.headers.get('X-API-Key') ||
+      request.headers.get('X-Webhook-Secret') ||
+      ''
+    ).trim();
+    const validKeys = [settings.inbound_api_key, settings.webhook_secret].filter(Boolean);
+    if (!validKeys.length || !providedKey || !validKeys.includes(providedKey)) {
+      return json({ error: 'Unauthorized: X-NetViet-Inbound-Key không hợp lệ' }, 401);
+    }
+
+    const b = await request.json().catch(() => ({}));
+    const candidateId = parseInt(b.candidate_id, 10);
+    if (!Number.isFinite(candidateId) || candidateId <= 0) {
+      return json({ error: 'Thiếu candidate_id hợp lệ' }, 400);
+    }
+
+    const cand = await env.DB.prepare('SELECT * FROM candidates WHERE id = ?').bind(candidateId).first();
+    if (!cand) {
+      return json({ ok: true, deleted: false, already_deleted: true, should_proceed: false });
+    }
+
+    if (cand.shortlist_status === 'manual_override' || (cand.stage && cand.stage !== 'received' && cand.stage !== 'rejected')) {
+      return json({
+        ok: true,
+        skipped: true,
+        deleted: false,
+        should_proceed: false,
+        reason: cand.shortlist_status === 'manual_override' ? 'manual_override' : `stage_advanced:${cand.stage}`,
+        shortlist_status: cand.shortlist_status || '',
+      });
+    }
+
+    // Optional pre-send check right after n8n Wait node before Gmail Send node
+    if (b.check_only) {
+      return json({
+        ok: true,
+        should_proceed: true,
+        candidate_id: candidateId,
+        shortlist_status: cand.shortlist_status || '',
+      });
+    }
+
+    // Hard-delete candidate + CV file after n8n Wait + Gmail reject completes
+    const delRes = await hardDeleteCandidate(env, candidateId, { reason: 'n8n_auto_reject_completed' });
+    if (typeof broadcastAppEvent === 'function') {
+      const p = Promise.resolve(broadcastAppEvent(env, { type: 'recruitment:updated', candidate_id: candidateId })).catch(() => {});
+      if (ctx?.waitUntil) ctx.waitUntil(p);
+    }
+    return json({
+      ok: true,
+      deleted: Boolean(delRes.deleted),
+      candidate_id: candidateId,
+    });
+  }
+
+  // ── N8N WAIT NODE CALLBACK: APPROVAL AUTO-ESCALATION (24h REMIND / 48h ESCALATE) ──
+  if (path === '/api/integrations/approvals/escalation-step' && request.method === 'POST') {
+    await ensureRecruitmentSchema(env);
+    const settings = await getAutomationSettings(env);
+    const providedKey = String(
+      request.headers.get('X-NetViet-Inbound-Key') ||
+      request.headers.get('X-API-Key') ||
+      request.headers.get('X-Webhook-Secret') ||
+      ''
+    ).trim();
+    const validKeys = [settings.inbound_api_key, settings.webhook_secret].filter(Boolean);
+    if (!validKeys.length || !providedKey || !validKeys.includes(providedKey)) {
+      return json({ error: 'Unauthorized: X-NetViet-Inbound-Key không hợp lệ' }, 401);
+    }
+
+    const b = await request.json().catch(() => ({}));
+    const entityType = String(b.entity_type || '').trim();
+    const entityId = parseInt(b.entity_id, 10);
+    const step = String(b.step || '').trim();
+    if (!entityType || !Number.isFinite(entityId) || entityId <= 0 || !step) {
+      return json({ error: 'Thiếu entity_type, entity_id hoặc step (remind_24h | escalate_48h)' }, 400);
+    }
+
+    const res = await processEscalationStep(env, { entityType, entityId, step, fetchImpl });
+    if (res.error) return json({ error: res.error }, res.status || 400);
+    if (typeof broadcastAppEvent === 'function' && !res.skipped) {
+      const p = Promise.resolve(broadcastAppEvent(env, entityType === 'overtime' ? 'overtime' : 'leave', 'approval:escalated', {
+        entity_type: entityType,
+        entity_id: entityId,
+        step,
+        escalation_level: res.escalation_level,
+      })).catch(() => {});
+      if (ctx?.waitUntil) ctx.waitUntil(p);
+    }
+    return json(res);
+  }
+
   return null;
 }
 
@@ -631,6 +734,9 @@ export async function handleRecruitmentRoutes(request, env, me, path, url, { bro
 
   // ── CANDIDATES LIST ──────────────────────────────────────────────────────
   if (path === '/api/candidates' && request.method === 'GET') {
+    // Auto-purge any candidates whose n8n Wait auto-reject schedule has elapsed
+    await purgeExpiredAutoRejectedCandidates(env).catch(() => {});
+
     const stageFilter = url.searchParams.get('stage') || '';
     let q = 'SELECT * FROM candidates ORDER BY id DESC';
     const params = [];
@@ -643,14 +749,144 @@ export async function handleRecruitmentRoutes(request, env, me, path, url, { bro
     if (!fullAccess) {
       list = list.filter(c => sameDepartment(c.department, me.department));
     }
+    const clustered = clusterDuplicateCandidates(list);
+    const dupGroups = new Set(clustered.map(c => c.duplicate_group_key).filter(Boolean));
     return json({
-      candidates: list,
+      candidates: clustered,
+      duplicate_clusters_count: dupGroups.size,
       permissions: {
         can_manage_all: fullAccess,
         can_configure_automation: fullAccess,
         scoped_department: fullAccess ? null : (me.department || ''),
       },
     });
+  }
+
+  // ── CANDIDATE BULK CV UPLOAD (Performance Test & Batch Import) ───────────
+  if (path === '/api/candidates/bulk-upload-cv' && request.method === 'POST') {
+    const t0 = Date.now();
+    const form = await request.formData().catch(() => null);
+    if (!form) return json({ error: 'Yêu cầu multipart/form-data chứa cv_file' }, 400);
+
+    const file = form.get('cv_file') || form.get('file');
+    if (!file || typeof file.arrayBuffer !== 'function') {
+      return json({ error: 'Thiếu tệp CV (cv_file)' }, 400);
+    }
+
+    const fileName = String(file.name || 'CV-ung-vien.pdf').trim();
+    const ext = fileName.toLowerCase().split('.').pop();
+    const contentType = String(file.type || (ext === 'pdf' ? 'application/pdf' : ext === 'png' ? 'image/png' : (ext === 'jpg' || ext === 'jpeg') ? 'image/jpeg' : ext === 'webp' ? 'image/webp' : 'application/octet-stream')).toLowerCase();
+    if (!['pdf', 'doc', 'docx', 'png', 'jpg', 'jpeg', 'webp'].includes(ext)) {
+      return json({ error: `Định dạng .${ext} không được hỗ trợ (chỉ nhận PDF, DOC, DOCX, PNG, JPG, WEBP)` }, 400);
+    }
+    if (!Number.isFinite(file.size) || file.size < 1 || file.size > 10 * 1024 * 1024) {
+      return json({ error: 'Dung lượng tệp CV phải từ 1 byte đến 10 MB' }, 400);
+    }
+
+    const jobId = parseInt(form.get('job_opening_id') || '0', 10) || null;
+    let jobOpening = null;
+    if (jobId) {
+      jobOpening = await env.DB.prepare('SELECT * FROM job_openings WHERE id = ?').bind(jobId).first().catch(() => null);
+    }
+
+    const derivedName = String(form.get('name') || '')
+      .trim() || fileName.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').replace(/\b(cv|resume)\b/gi, '').replace(/\s+/g, ' ').trim() || 'Ứng viên Bulk Import';
+    const rawEmail = String(form.get('email') || '').trim().toLowerCase();
+    const rawPhone = String(form.get('phone') || '').trim();
+    const dept = fullAccess
+      ? String(form.get('department') || jobOpening?.department || 'Phòng Marketing').trim()
+      : (me.department || '');
+    const position = String(form.get('position') || jobOpening?.title || 'Chưa rõ vị trí').trim();
+    const runAi = String(form.get('run_ai_score') ?? '1') !== '0';
+    const today = new Date().toISOString().slice(0, 10);
+
+    const r = await env.DB.prepare(`
+      INSERT INTO candidates (
+        user_id, name, position, department, apply_date, source, stage,
+        notes, email, phone, expected_salary, experience_years, job_opening_id, email_status
+      ) VALUES (?, ?, ?, ?, ?, ?, 'received', ?, ?, ?, ?, ?, ?, 'skipped')
+    `).bind(
+      env.USER_ID || me.id,
+      derivedName,
+      position,
+      dept,
+      today,
+      String(form.get('source') || 'Bulk CV Import').trim(),
+      String(form.get('notes') || '').trim(),
+      rawEmail,
+      rawPhone,
+      String(form.get('expected_salary') || '').trim(),
+      String(form.get('experience_years') || '').trim(),
+      jobOpening?.id || null
+    ).run();
+
+    const candidateId = r.meta.last_row_id;
+    const appCode = generateApplicationCode(candidateId);
+
+    const bytes = await file.arrayBuffer();
+    const u8 = new Uint8Array(bytes);
+    let storageKey = '';
+    if (env.HR_DOCUMENTS) {
+      storageKey = `candidates/${candidateId}/cv-${crypto.randomUUID()}`;
+      await env.HR_DOCUMENTS.put(storageKey, bytes, {
+        httpMetadata: { contentType, cacheControl: 'private, no-store' },
+        customMetadata: { candidate_id: String(candidateId), uploaded_by: String(me.id) },
+      });
+    } else {
+      let bin = '';
+      const CHUNK = 0x8000;
+      for (let i = 0; i < u8.length; i += CHUNK) {
+        bin += String.fromCharCode(...u8.subarray(i, i + CHUNK));
+      }
+      storageKey = `d1:candidate_cv:${candidateId}`;
+      await env.DB.prepare(`
+        INSERT OR REPLACE INTO candidate_cv_files (candidate_id, filename, content_type, byte_size, base64_data, created_at)
+        VALUES (?, ?, ?, ?, ?, datetime('now','localtime'))
+      `).bind(candidateId, fileName, contentType, u8.byteLength, btoa(bin)).run();
+    }
+
+    await env.DB.prepare(`
+      UPDATE candidates
+      SET application_code = ?, email_normalized = ?, phone_normalized = ?,
+          cv_storage_key = ?, cv_original_filename = ?, cv_content_type = ?, cv_byte_size = ?
+      WHERE id = ?
+    `).bind(
+      appCode,
+      normalizeEmail(rawEmail),
+      normalizePhone(rawPhone),
+      storageKey,
+      fileName,
+      contentType,
+      u8.byteLength,
+      candidateId
+    ).run();
+
+    const uploadMs = Date.now() - t0;
+    let aiMs = 0;
+    let aiResult = null;
+    if (runAi) {
+      const tAi = Date.now();
+      const saved = await env.DB.prepare('SELECT * FROM candidates WHERE id = ?').bind(candidateId).first();
+      aiResult = await scoreCandidateWithGemini(env, saved, jobOpening, fetchImpl).catch(err => ({
+        ok: false,
+        ai_score_status: 'error',
+        error: String(err?.message || err),
+      }));
+      aiMs = Date.now() - tAi;
+    }
+
+    return json({
+      ok: true,
+      id: candidateId,
+      application_code: appCode,
+      name: derivedName,
+      filename: fileName,
+      byte_size: u8.byteLength,
+      upload_ms: uploadMs,
+      ai_ms: aiMs,
+      total_ms: Date.now() - t0,
+      ai_result: aiResult,
+    }, 201);
   }
 
   // ── CANDIDATE CREATE (Manual by HR / Manager) ────────────────────────────
@@ -683,7 +919,8 @@ export async function handleRecruitmentRoutes(request, env, me, path, url, { bro
 
     const candidateId = r.meta.last_row_id;
     const appCode = generateApplicationCode(candidateId);
-    await env.DB.prepare('UPDATE candidates SET application_code = ? WHERE id = ?').bind(appCode, candidateId).run();
+    await env.DB.prepare('UPDATE candidates SET application_code = ?, email_normalized = ?, phone_normalized = ? WHERE id = ?')
+      .bind(appCode, normalizeEmail(b.email), normalizePhone(b.phone), candidateId).run();
 
     let emailResult = null;
     if (b.send_auto_email && b.email) {
@@ -958,6 +1195,39 @@ export async function handleRecruitmentRoutes(request, env, me, path, url, { bro
     }, 201);
   }
 
+  // ── CANDIDATE SHORTLIST OVERRIDE (Cancel Pending Auto-Reject) ────────────
+  const overrideMatch = path.match(/^\/api\/candidates\/(\d+)\/shortlist-override$/);
+  if (overrideMatch && request.method === 'POST') {
+    const candidateId = parseInt(overrideMatch[1], 10);
+    const existing = await env.DB.prepare('SELECT * FROM candidates WHERE id = ?').bind(candidateId).first();
+    if (!existing) return json({ error: 'Không tìm thấy ứng viên' }, 404);
+    if (!fullAccess && !sameDepartment(existing.department, me.department)) {
+      return json({ error: 'Bạn chỉ có quyền thao tác với ứng viên thuộc phòng ban của mình' }, 403);
+    }
+
+    await env.DB.prepare(`
+      UPDATE candidates
+      SET shortlist_status = 'manual_override', reject_scheduled_at = '', manual_override_by = ?
+      WHERE id = ?
+    `).bind(me.id, candidateId).run();
+
+    await recordAuditEvent(env, {
+      actor_id: me.id,
+      actor_name: me.full_name,
+      actor_role: me.role,
+      action: 'recruitment.candidate.shortlist_override',
+      module: 'recruitment',
+      entity_type: 'candidate',
+      entity_id: String(candidateId),
+      summary: `Giữ lại hồ sơ ${existing.name} (${existing.application_code || '#' + candidateId}) — hủy lịch từ chối tự động`,
+    }).catch(() => {});
+
+    if (typeof broadcastAppEvent === 'function') {
+      await broadcastAppEvent(env, { type: 'recruitment:updated', candidate_id: candidateId }).catch(() => {});
+    }
+    return json({ ok: true, shortlist_status: 'manual_override' });
+  }
+
   // ── CANDIDATE CV DOWNLOAD / UPLOAD ───────────────────────────────────────
   const candCvMatch = path.match(/^\/api\/candidates\/(\d+)\/cv$/);
   if (candCvMatch) {
@@ -998,11 +1268,11 @@ export async function handleRecruitmentRoutes(request, env, me, path, url, { bro
       const file = form.get('file');
       if (!file || typeof file.arrayBuffer !== 'function') return json({ error: 'Vui lòng chọn tệp CV' }, 400);
       const contentType = String(file.type || 'application/octet-stream').toLowerCase();
-      const allowedTypes = ['application/pdf', 'application/msword', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'];
+      const allowedTypes = ['application/pdf', 'application/msword', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'image/png', 'image/jpeg', 'image/webp'];
       const fileName = String(file.name || 'CV-ung-vien').trim();
       const ext = fileName.toLowerCase().split('.').pop();
-      if (!allowedTypes.includes(contentType) && !['pdf', 'doc', 'docx'].includes(ext)) {
-        return json({ error: 'CV chỉ nhận định dạng PDF, DOC hoặc DOCX' }, 400);
+      if (!allowedTypes.includes(contentType) && !['pdf', 'doc', 'docx', 'png', 'jpg', 'jpeg', 'webp'].includes(ext)) {
+        return json({ error: 'CV chỉ nhận định dạng PDF, DOC, DOCX, PNG, JPG hoặc WEBP' }, 400);
       }
       if (!Number.isFinite(file.size) || file.size < 1 || file.size > 10 * 1024 * 1024) {
         return json({ error: 'CV không được vượt quá 10 MB' }, 400);
@@ -1054,8 +1324,11 @@ export async function handleRecruitmentRoutes(request, env, me, path, url, { bro
     if (dup) slug = `${slug}-${Date.now().toString(36).slice(-4)}`;
 
     const res = await env.DB.prepare(`
-      INSERT INTO job_openings (slug, title, department, location, employment_type, salary_range, description, requirements, status, created_by)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO job_openings (
+        slug, title, department, location, employment_type, salary_range, description, requirements, status, created_by,
+        auto_screen_enabled, reject_current_students, min_hands_on_months, min_ai_fit_shortlist, max_ai_fit_auto_reject, auto_reject_delay_hours
+      )
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).bind(
       slug,
       title,
@@ -1066,7 +1339,13 @@ export async function handleRecruitmentRoutes(request, env, me, path, url, { bro
       String(b.description || '').trim(),
       String(b.requirements || '').trim(),
       b.status === 'closed' ? 'closed' : 'open',
-      me.id
+      me.id,
+      b.auto_screen_enabled !== undefined ? (b.auto_screen_enabled ? 1 : 0) : 1,
+      b.reject_current_students ? 1 : 0,
+      Math.max(0, parseInt(b.min_hands_on_months ?? 0, 10) || 0),
+      Math.min(100, Math.max(0, parseInt(b.min_ai_fit_shortlist ?? 75, 10) || 75)),
+      Math.min(100, Math.max(0, parseInt(b.max_ai_fit_auto_reject ?? 40, 10) || 40)),
+      Math.max(0, parseInt(b.auto_reject_delay_hours ?? 24, 10) || 0)
     ).run();
 
     return json({ ok: true, id: res.meta.last_row_id, slug }, 201);
@@ -1079,12 +1358,19 @@ export async function handleRecruitmentRoutes(request, env, me, path, url, { bro
     if (request.method === 'PUT') {
       const b = await request.json();
       const cols = ['title', 'department', 'location', 'employment_type', 'salary_range', 'description', 'requirements', 'status'];
+      const intCols = ['auto_screen_enabled', 'reject_current_students', 'min_hands_on_months', 'min_ai_fit_shortlist', 'max_ai_fit_auto_reject', 'auto_reject_delay_hours'];
       const sets = [];
       const vals = [];
       for (const c of cols) {
         if (b[c] !== undefined) {
           sets.push(`${c}=?`);
           vals.push(String(b[c]).trim());
+        }
+      }
+      for (const c of intCols) {
+        if (b[c] !== undefined) {
+          sets.push(`${c}=?`);
+          vals.push(c === 'auto_screen_enabled' || c === 'reject_current_students' ? (b[c] ? 1 : 0) : Math.max(0, parseInt(b[c], 10) || 0));
         }
       }
       if (!sets.length) return json({ error: 'Không có dữ liệu cập nhật' }, 400);
@@ -1166,6 +1452,8 @@ export async function handleRecruitmentRoutes(request, env, me, path, url, { bro
         provider = ?, webhook_url = ?, webhook_secret = ?, resend_api_key = ?, gemini_api_key = ?,
         sender_name = ?, sender_email = ?, reply_to_email = ?,
         auto_reply_enabled = ?, auto_stage_email_enabled = ?,
+        auto_screen_enabled = ?, default_reject_current_students = ?, default_min_hands_on_months = ?,
+        default_min_ai_fit_shortlist = ?, default_max_ai_fit_auto_reject = ?, default_auto_reject_delay_hours = ?,
         subject_applied = ?, body_applied = ?,
         subject_interview = ?, body_interview = ?,
         subject_offer = ?, body_offer = ?,
@@ -1183,6 +1471,12 @@ export async function handleRecruitmentRoutes(request, env, me, path, url, { bro
       String(b.reply_to_email ?? current.reply_to_email).trim(),
       b.auto_reply_enabled !== undefined ? (b.auto_reply_enabled ? 1 : 0) : current.auto_reply_enabled,
       b.auto_stage_email_enabled !== undefined ? (b.auto_stage_email_enabled ? 1 : 0) : current.auto_stage_email_enabled,
+      b.auto_screen_enabled !== undefined ? (b.auto_screen_enabled ? 1 : 0) : (current.auto_screen_enabled ?? 1),
+      b.default_reject_current_students !== undefined ? (b.default_reject_current_students ? 1 : 0) : (current.default_reject_current_students ?? 0),
+      b.default_min_hands_on_months !== undefined ? Math.max(0, parseInt(b.default_min_hands_on_months, 10) || 0) : (current.default_min_hands_on_months ?? 0),
+      b.default_min_ai_fit_shortlist !== undefined ? Math.min(100, Math.max(0, parseInt(b.default_min_ai_fit_shortlist, 10) || 75)) : (current.default_min_ai_fit_shortlist ?? 75),
+      b.default_max_ai_fit_auto_reject !== undefined ? Math.min(100, Math.max(0, parseInt(b.default_max_ai_fit_auto_reject, 10) || 40)) : (current.default_max_ai_fit_auto_reject ?? 40),
+      b.default_auto_reject_delay_hours !== undefined ? Math.max(0, parseInt(b.default_auto_reject_delay_hours, 10) || 0) : (current.default_auto_reject_delay_hours ?? 24),
       String(b.subject_applied ?? current.subject_applied),
       String(b.body_applied ?? current.body_applied),
       String(b.subject_interview ?? current.subject_interview),

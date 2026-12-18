@@ -142,8 +142,11 @@ async function req(method, path, body) {
     return p;
   }
 
-  const opts = { method, headers: headers() };
-  if (body !== undefined) opts.body = JSON.stringify(body);
+  const isFormData = typeof FormData !== 'undefined' && body instanceof FormData;
+  const reqHeaders = headers();
+  if (isFormData) delete reqHeaders['Content-Type'];
+  const opts = { method, headers: reqHeaders };
+  if (body !== undefined) opts.body = isFormData ? body : JSON.stringify(body);
   const res = await fetch(apiUrl(path), opts);
   const text = await res.text().catch(() => '');
   let data = {};
@@ -553,6 +556,8 @@ export const api = {
   deleteCandidate: (id) => req('DELETE', `/api/candidates/${id}`).then(r => { inv('/api/candidates'); return r; }),
   resendCandidateEmail: (id, d = {}) => req('POST', `/api/candidates/${id}/resend-email`, d).then(r => { inv('/api/candidates', '/api/recruitment/logs'); return r; }),
   scoreCandidateAi: (id) => req('POST', `/api/candidates/${id}/ai-score`, {}).then(r => { inv('/api/candidates'); return r; }),
+  overrideCandidateShortlist: (id) => req('POST', `/api/candidates/${id}/shortlist-override`, {}).then(r => { inv('/api/candidates'); return r; }),
+  bulkUploadCandidateCv: (formData) => req('POST', '/api/candidates/bulk-upload-cv', formData).then(r => { inv('/api/candidates'); return r; }),
   getRecruitmentJobs: () => req('GET', '/api/recruitment/jobs'),
   createRecruitmentJob: (d) => req('POST', '/api/recruitment/jobs', d).then(r => { inv('/api/recruitment/jobs'); return r; }),
   updateRecruitmentJob: (id, d) => req('PUT', `/api/recruitment/jobs/${id}`, d).then(r => { inv('/api/recruitment/jobs'); return r; }),
@@ -601,6 +606,15 @@ export const api = {
     return req('GET', '/api/evaluations' + (q ? '?' + q : ''));
   },
   getEvaluation:     (id) => req('GET', `/api/evaluations/${id}`),
+  getEvaluationAutoScores: (params = {}) => {
+    const q = new URLSearchParams(Object.fromEntries(Object.entries(params).filter(([, v]) => v !== '' && v != null))).toString();
+    return req('GET', '/api/evaluations/auto-scores' + (q ? '?' + q : ''));
+  },
+  previewEvaluationAutoScore: (params = {}) => {
+    const q = new URLSearchParams(Object.fromEntries(Object.entries(params).filter(([, v]) => v !== '' && v != null))).toString();
+    return req('GET', '/api/evaluations/auto-preview' + (q ? '?' + q : ''));
+  },
+  runEvaluationAutoScoreBatch: (d = {}) => req('POST', '/api/evaluations/auto-score-batch', d).then(r => { inv('/api/evaluations'); return r; }),
   assignEvaluation:  (d) => req('POST', '/api/evaluations', d).then(r => { inv('/api/evaluations'); return r; }),
   evalAction: (id, body) => req('POST', `/api/evaluations/${id}/action`, body).then(r => { inv('/api/evaluations'); return r; }),
   saveEvalPeriodNote: (id, note) => req('POST', `/api/eval-periods/${id}/note`, { note }).then(r => { inv('/api/eval-periods'); return r; }),

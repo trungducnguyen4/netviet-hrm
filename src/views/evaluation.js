@@ -154,6 +154,8 @@ export async function renderEvaluation(el, me) {
       </div>
     </div>
 
+    <div id="eval-auto-section" style="margin-bottom:16px;"></div>
+
     <div id="eval-workflow"></div>
   `;
 
@@ -178,6 +180,10 @@ export async function renderEvaluation(el, me) {
       });
     });
   });
+
+  // Automated Monthly Evaluation Dashboard (Attendance + Tasks + Leave/OT + KPI + AI)
+  const autoSectionEl = document.getElementById('eval-auto-section');
+  if (autoSectionEl) renderAutoEvaluationSection(autoSectionEl, me);
 
   // Workflow: assignment/scoring/approval — role-scoped, appended below the policy card
   const workflowEl = document.getElementById('eval-workflow');
@@ -912,4 +918,355 @@ export async function renderEvalDashboard(el, me, latestPeriod = null) {
 // Internal re-render helper
 async function renderEvalDashboardInternal(el, me, latestPeriod) {
   renderEvalDashboard(el, me, latestPeriod);
+}
+
+// ════════════════════════════════════════════════════════════════════════════
+//  Automated Monthly Evaluation Dashboard (NetViet Brandkit + shadcn/ui)
+// ════════════════════════════════════════════════════════════════════════════
+function buildEvalRadarSVG(totalScore, axes) {
+  const size = 280;
+  const cx = 140;
+  const cy = 140;
+  const maxR = 82;
+  const rings = [25, 50, 75, 100];
+  const n = axes.length;
+
+  const pt = (idx, pct, extraR = 0) => {
+    const angle = (-Math.PI / 2) + (idx * 2 * Math.PI) / n;
+    const r = (maxR * Math.max(8, Math.min(100, pct))) / 100 + extraR;
+    return [cx + r * Math.cos(angle), cy + r * Math.sin(angle)];
+  };
+
+  const webPolys = rings.map((pct, idx) => {
+    const pts = axes.map((_, i) => pt(i, pct).map(v => v.toFixed(1)).join(',')).join(' ');
+    return `<polygon points="${pts}" fill="${idx === 3 ? '#FFF7F5' : 'none'}" fill-opacity="0.7" stroke="#E2E8F0" stroke-width="${idx === 3 ? '1.3' : '1'}" stroke-dasharray="${idx === 3 ? 'none' : '2 2'}"/>`;
+  }).join('');
+
+  const dataPts = axes.map((a, i) => pt(i, a.pct));
+  const polyStr = dataPts.map(p => p.map(v => v.toFixed(1)).join(',')).join(' ');
+
+  const spokes = axes.map((a, i) => {
+    const [xe, ye] = pt(i, 100);
+    const [xl, yl] = pt(i, 100, 22);
+    const [vx, vy] = dataPts[i];
+    const anchor = Math.abs(xl - cx) < 12 ? 'middle' : (xl > cx ? 'start' : 'end');
+    const dy = yl < cy - 65 ? '-3' : (yl > cy + 65 ? '11' : '4');
+    return `
+      <line x1="${cx}" y1="${cy}" x2="${xe.toFixed(1)}" y2="${ye.toFixed(1)}" stroke="#E2E8F0" stroke-width="1"/>
+      <circle cx="${vx.toFixed(1)}" cy="${vy.toFixed(1)}" r="3.5" fill="${a.pct >= 65 ? '#EE4D2D' : '#94A3B8'}" stroke="#fff" stroke-width="1.5"/>
+      <text x="${xl.toFixed(1)}" y="${yl.toFixed(1)}" dy="${dy}" text-anchor="${anchor}" font-size="10.5" font-weight="600" fill="#334155">${esc(a.label)}</text>
+    `;
+  }).join('');
+
+  return `
+    <svg viewBox="0 0 ${size} ${size}" style="width:100%;max-width:276px;height:auto;display:block;margin:0 auto;overflow:visible;" role="img" aria-label="Biểu đồ hiệu suất ${totalScore}/100">
+      ${webPolys}
+      <polygon points="${polyStr}" fill="#EE4D2D" fill-opacity="0.18" stroke="#EE4D2D" stroke-width="2" stroke-linejoin="round"/>
+      ${spokes}
+      <circle cx="${cx}" cy="${cy}" r="22" fill="#FFFFFF" stroke="#EE4D2D" stroke-width="2.2"/>
+      <text x="${cx}" y="${cy + 4}" text-anchor="middle" font-size="13" font-weight="800" fill="#EE4D2D" style="font-variant-numeric:tabular-nums;">${totalScore}</text>
+    </svg>
+  `;
+}
+
+function evalRatingBadgeHTML(rating, total) {
+  const n = Number(total || 0);
+  const style = n >= 90
+    ? 'background:#ECFDF5;color:#047857;border-color:#A7F3D0;'
+    : n >= 80
+      ? 'background:#EFF6FF;color:#1D4ED8;border-color:#BFDBFE;'
+      : n >= 65
+        ? 'background:#F1F5F9;color:#334155;border-color:#E2E8F0;'
+        : 'background:#FEF2F2;color:#DC2626;border-color:#FECACA;';
+  return `<span style="display:inline-flex;align-items:center;height:20px;padding:0 8px;border-radius:9999px;border:1px solid transparent;font-size:11px;font-weight:600;white-space:nowrap;${style}">${esc(rating || 'Đạt')}</span>`;
+}
+
+function openAutoEvalDetailModal(row, month, year, onUpdated) {
+  const scores = row.scores || {};
+  const ev = row.evidence || {};
+  const notes = ev.criterion_notes || {};
+  const g1 = Number(row.group1_score ?? row.group_scores?.group1 ?? 0);
+  const g2 = Number(row.group2_score ?? row.group_scores?.group2 ?? 0);
+  const g3 = Number(row.group3_score ?? row.group_scores?.group3 ?? 0);
+  const total = Number(row.total_score || 0);
+
+  const axes = [
+    { label: 'KPI / Task', pct: Math.round(((Number(scores.HS01 || 0)) / 15) * 100) },
+    { label: 'Tiến độ', pct: Math.round(((Number(scores.HS03 || 0)) / 10) * 100) },
+    { label: 'Chuyên môn', pct: Math.round(((Number(scores.HS05 || 0)) / 10) * 100) },
+    { label: 'Kỷ luật', pct: Math.round(((Number(scores.VH03 || 0)) / 6) * 100) },
+    { label: 'Phối hợp', pct: Math.round(((Number(scores.VH02 || 0)) / 6) * 100) },
+    { label: 'Chủ động', pct: Math.round(((Number(scores.SK04 || 0)) / 3) * 100) },
+  ];
+
+  const allCriteria = EVAL_GROUPS.flatMap(g => g.criteria.map(c => ({ ...c, groupLabel: g.label, color: g.color })));
+
+  openModal(`Phiếu Chấm điểm Tự động — ${row.full_name} (Tháng ${month}/${year})`, `
+    <div style="display:flex;flex-direction:column;gap:14px;">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:10px 14px;border-radius:10px;background:#F8FAFC;border:1px solid #E2E8F0;">
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+          ${evalRatingBadgeHTML(row.rating, total)}
+          <span style="font-size:13px;color:#0F172A;font-weight:600;font-variant-numeric:tabular-nums;">${total}/100 điểm</span>
+          <span style="font-size:12px;color:#64748B;">· ${esc(row.employee_code || '')} · ${esc(row.department || '—')}</span>
+        </div>
+        <span style="font-size:11.5px;color:#64748B;">Chấm tự động từ D1 (Chấm công + Task + OT)</span>
+      </div>
+
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px;align-items:start;">
+        <div style="padding:14px;border-radius:12px;background:#fff;border:1px solid #E2E8F0;display:flex;flex-direction:column;align-items:center;gap:10px;">
+          <div style="width:100%;display:flex;justify-content:space-between;align-items:center;">
+            <span style="font-size:11.5px;font-weight:700;color:#0F172A;text-transform:uppercase;">Bản đồ hiệu suất 6 trục</span>
+            <span style="font-size:11px;font-weight:600;color:#EE4D2D;background:#FFF3F0;border:1px solid #FECACA;padding:1px 7px;border-radius:9999px;">NetViet Auto</span>
+          </div>
+          ${buildEvalRadarSVG(total, axes)}
+          <div style="width:100%;display:grid;grid-template-columns:repeat(3,1fr);gap:6px;text-align:center;font-size:11.5px;padding-top:6px;border-top:1px solid #F1F5F9;font-variant-numeric:tabular-nums;">
+            <div><div style="color:#64748B;">Nhóm 1</div><strong style="color:#EE4D2D;">${g1}/60</strong></div>
+            <div><div style="color:#64748B;">Nhóm 2</div><strong style="color:#1D4ED8;">${g2}/25</strong></div>
+            <div><div style="color:#64748B;">Nhóm 3</div><strong style="color:#047857;">${g3}/15</strong></div>
+          </div>
+        </div>
+
+        <div style="display:flex;flex-direction:column;gap:10px;">
+          <div style="padding:12px;border-radius:10px;background:#F8FAFC;border:1px solid #E2E8F0;display:grid;grid-template-columns:1fr 1fr;gap:8px;font-size:12px;">
+            <div><span style="color:#64748B;">Ngày công thực tế</span><div style="font-weight:700;color:#0F172A;font-variant-numeric:tabular-nums;">${ev.attendance_days ?? 0}/${ev.expected_work_days ?? 22} ngày</div></div>
+            <div><span style="color:#64748B;">Đi muộn / Quên out</span><div style="font-weight:700;color:${(ev.chargeable_lates || ev.missed_checkout_count) ? '#DC2626' : '#047857'};font-variant-numeric:tabular-nums;">${ev.late_count ?? 0} trễ · ${ev.missed_checkout_count ?? 0} quên out</div></div>
+            <div><span style="color:#64748B;">Task hoàn thành</span><div style="font-weight:700;color:#0F172A;font-variant-numeric:tabular-nums;">${ev.tasks_done ?? 0}/${ev.tasks_total ?? 0} task</div></div>
+            <div><span style="color:#64748B;">Đúng hạn / Trễ hạn</span><div style="font-weight:700;color:${(ev.tasks_late || 0) >= 3 ? '#DC2626' : '#047857'};font-variant-numeric:tabular-nums;">${ev.tasks_on_time ?? 0} đúng · ${ev.tasks_late ?? 0} trễ</div></div>
+          </div>
+
+          ${row.reward_suggestion ? `<div style="padding:8px 11px;border-radius:8px;background:#ECFDF5;border:1px solid #A7F3D0;font-size:12px;color:#047857;"><strong>Đề xuất thưởng:</strong> ${esc(row.reward_suggestion)}</div>` : ''}
+          ${row.penalty_suggestion ? `<div style="padding:8px 11px;border-radius:8px;background:#FEF2F2;border:1px solid #FECACA;font-size:12px;color:#B91C1C;"><strong>Cảnh báo / Đề xuất phạt:</strong> ${esc(row.penalty_suggestion)}</div>` : ''}
+
+          <div style="padding:10px 12px;border-radius:10px;background:#fff;border:1px solid #E2E8F0;">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+              <span style="font-size:11.5px;font-weight:700;color:#334155;text-transform:uppercase;">Nhận xét tổng hợp AI</span>
+              <button type="button" id="btn-eval-gen-ai" class="btn-secondary btn-xs" style="height:26px;font-size:11.5px;">${icon('sparkles', 'xs')} <span>${row.ai_summary ? 'Viết lại AI' : 'Tạo nhận xét AI'}</span></button>
+            </div>
+            <div id="eval-ai-summary-box" style="font-size:12.5px;line-height:1.55;color:#334155;">${row.ai_summary ? esc(row.ai_summary) : '<span style="color:#94A3B8;">Bấm "Tạo nhận xét AI" để NetViet AI tổng hợp điểm mạnh &amp; điểm cần cải thiện từ dữ liệu chấm công &amp; task.</span>'}</div>
+          </div>
+        </div>
+      </div>
+
+      <div style="border:1px solid #E2E8F0;border-radius:10px;max-height:220px;overflow-y:auto;">
+        <table style="width:100%;border-collapse:collapse;font-size:12px;text-align:left;">
+          <thead>
+            <tr style="background:#F8FAFC;color:#64748B;border-bottom:1px solid #E2E8F0;position:sticky;top:0;">
+              <th style="padding:7px 10px;">Mã</th>
+              <th style="padding:7px 10px;">Tiêu chí NetViet</th>
+              <th style="padding:7px 10px;">Bằng chứng tự động</th>
+              <th style="padding:7px 10px;text-align:right;">Điểm</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${allCriteria.map(c => `
+              <tr style="border-bottom:1px solid #F1F5F9;">
+                <td style="padding:6px 10px;font-weight:600;color:#475569;">${esc(c.code)}</td>
+                <td style="padding:6px 10px;font-weight:500;color:#0F172A;">${esc(c.name)}</td>
+                <td style="padding:6px 10px;color:#64748B;">${esc(notes[c.code] || c.note || '—')}</td>
+                <td style="padding:6px 10px;text-align:right;font-weight:700;color:#0F172A;font-variant-numeric:tabular-nums;">${scores[c.code] ?? 0}/${c.max}</td>
+              </tr>
+            `).join('')}
+          </tbody>
+        </table>
+      </div>
+
+      <div style="display:flex;justify-content:flex-end;">
+        <button type="button" class="btn-primary btn-sm" id="btn-close-auto-eval">Đóng</button>
+      </div>
+    </div>
+  `);
+
+  document.getElementById('btn-close-auto-eval')?.addEventListener('click', closeModal);
+  document.getElementById('btn-eval-gen-ai')?.addEventListener('click', async (e) => {
+    const btn = e.currentTarget;
+    btn.disabled = true;
+    btn.textContent = 'Đang phân tích...';
+    try {
+      const res = await api.previewEvaluationAutoScore({ user_id: row.user_id, month, year, ai: 1 });
+      const box = document.getElementById('eval-ai-summary-box');
+      if (res.ai_summary && box) {
+        box.textContent = res.ai_summary;
+        row.ai_summary = res.ai_summary;
+        toast('Đã tạo nhận xét đánh giá AI!', 'success');
+        onUpdated?.();
+      } else {
+        toast('AI tạm thời không phản hồi, vui lòng thử lại sau', 'warning');
+      }
+    } catch (err) {
+      toast(err.message || 'Lỗi tạo nhận xét AI', 'error');
+    } finally {
+      btn.disabled = false;
+      btn.innerHTML = `${icon('sparkles', 'xs')} <span>Viết lại AI</span>`;
+    }
+  });
+}
+
+async function renderAutoEvaluationSection(container, me) {
+  const now = new Date();
+  let selMonth = now.getMonth() + 1;
+  let selYear = now.getFullYear();
+  let cachedRows = [];
+
+  container.innerHTML = `
+    <div class="card" style="padding:16px;">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:14px;">
+        <div>
+          <div style="display:flex;align-items:center;gap:8px;">
+            <span style="font-size:15px;font-weight:700;color:#0F172A;">Chấm điểm Hiệu suất Tự động (Automation)</span>
+            <span style="font-size:11px;font-weight:600;color:#EE4D2D;background:#FFF3F0;border:1px solid #FECACA;padding:2px 8px;border-radius:9999px;">D1 + Cron + n8n</span>
+          </div>
+          <div style="font-size:12.5px;color:#64748B;margin-top:2px;">Tổng hợp tự động từ Chấm công, Công việc/Deadline, OT &amp; KPI theo đúng 14 tiêu chí (100đ) của NetViet.</div>
+        </div>
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+          <select id="auto-eval-month" class="input" style="height:34px;width:110px;">
+            ${Array.from({ length: 12 }, (_, i) => `<option value="${i + 1}" ${i + 1 === selMonth ? 'selected' : ''}>Tháng ${i + 1}</option>`).join('')}
+          </select>
+          <select id="auto-eval-year" class="input" style="height:34px;width:96px;">
+            ${[selYear - 1, selYear, selYear + 1].map(y => `<option value="${y}" ${y === selYear ? 'selected' : ''}>${y}</option>`).join('')}
+          </select>
+          <button type="button" id="btn-run-auto-eval" class="btn-primary btn-sm" style="height:34px;display:none;align-items:center;gap:6px;">
+            ${icon('zap', 'xs')} <span>Tự động chấm điểm</span>
+          </button>
+        </div>
+      </div>
+
+      <div id="auto-eval-stats" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px;margin-bottom:14px;"></div>
+      <div id="auto-eval-table-wrap">${loadingHTML()}</div>
+    </div>
+  `;
+
+  const monthEl = document.getElementById('auto-eval-month');
+  const yearEl = document.getElementById('auto-eval-year');
+  const btnRun = document.getElementById('btn-run-auto-eval');
+  const statsEl = document.getElementById('auto-eval-stats');
+  const wrapEl = document.getElementById('auto-eval-table-wrap');
+
+  async function loadAutoScores() {
+    if (!wrapEl) return;
+    wrapEl.innerHTML = loadingHTML();
+    try {
+      const res = await api.getEvaluationAutoScores({ month: selMonth, year: selYear });
+      cachedRows = res.scores || [];
+      if (btnRun) btnRun.style.display = res.can_run_batch ? 'inline-flex' : 'none';
+
+      const avg = cachedRows.length ? (cachedRows.reduce((s, r) => s + Number(r.total_score || 0), 0) / cachedRows.length).toFixed(1) : '—';
+      const highCnt = cachedRows.filter(r => Number(r.total_score) >= 80).length;
+      const warnCnt = cachedRows.filter(r => Number(r.total_score) < 65).length;
+
+      if (statsEl) {
+        statsEl.innerHTML = `
+          <div style="padding:11px 14px;border-radius:10px;border:1px solid #E2E8F0;background:#F8FAFC;">
+            <div style="font-size:11.5px;color:#64748B;">Nhân sự đã chấm tự động</div>
+            <div style="font-size:20px;font-weight:800;color:#0F172A;font-variant-numeric:tabular-nums;margin-top:2px;">${cachedRows.length}</div>
+          </div>
+          <div style="padding:11px 14px;border-radius:10px;border:1px solid #E2E8F0;background:#F8FAFC;">
+            <div style="font-size:11.5px;color:#64748B;">Điểm trung bình kỳ</div>
+            <div style="font-size:20px;font-weight:800;color:#EE4D2D;font-variant-numeric:tabular-nums;margin-top:2px;">${avg}</div>
+          </div>
+          <div style="padding:11px 14px;border-radius:10px;border:1px solid #E2E8F0;background:#F8FAFC;">
+            <div style="font-size:11.5px;color:#64748B;">Xuất sắc / Tốt (≥80đ)</div>
+            <div style="font-size:20px;font-weight:800;color:#047857;font-variant-numeric:tabular-nums;margin-top:2px;">${highCnt}</div>
+          </div>
+          <div style="padding:11px 14px;border-radius:10px;border:1px solid #E2E8F0;background:#F8FAFC;">
+            <div style="font-size:11.5px;color:#64748B;">Cần lưu ý (&lt;65đ)</div>
+            <div style="font-size:20px;font-weight:800;color:${warnCnt ? '#DC2626' : '#64748B'};font-variant-numeric:tabular-nums;margin-top:2px;">${warnCnt}</div>
+          </div>
+        `;
+      }
+
+      if (!cachedRows.length) {
+        wrapEl.innerHTML = emptyHTML(
+          'barChart3',
+          `Chưa có bảng chấm tự động cho Tháng ${selMonth}/${selYear}`,
+          res.can_run_batch
+            ? 'Bấm "Tự động chấm điểm" ở góc trên bên phải để hệ thống tổng hợp dữ liệu Chấm công, Công việc & OT ngay lập tức.'
+            : 'Phiếu đánh giá tự động sẽ hiển thị sau khi HCNS/Quản lý kích hoạt kỳ đánh giá tháng này.'
+        );
+        return;
+      }
+
+      wrapEl.innerHTML = `
+        <div style="border:1px solid #E2E8F0;border-radius:10px;overflow-x:auto;background:#fff;">
+          <table style="width:100%;border-collapse:collapse;font-size:12.5px;text-align:left;">
+            <thead>
+              <tr style="background:#F8FAFC;color:#64748B;font-size:11px;text-transform:uppercase;letter-spacing:0.04em;border-bottom:1px solid #E2E8F0;">
+                <th style="padding:10px 12px;">Nhân viên</th>
+                <th style="padding:10px 10px;">Chuyên cần</th>
+                <th style="padding:10px 10px;">Tiến độ Task</th>
+                <th style="padding:10px 10px;">3 Nhóm (60/25/15)</th>
+                <th style="padding:10px 10px;">Tổng &amp; Xếp loại</th>
+                <th style="padding:10px 10px;">Đề xuất Thưởng/Phạt</th>
+                <th style="padding:10px 12px;text-align:right;">Thao tác</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${cachedRows.map((r, idx) => {
+                const ev = r.evidence || {};
+                const propText = r.penalty_suggestion || r.reward_suggestion || 'Ổn định — không phát sinh';
+                const propColor = r.penalty_suggestion ? '#B91C1C' : (r.reward_suggestion ? '#047857' : '#64748B');
+                return `
+                  <tr style="border-bottom:1px solid #F1F5F9;">
+                    <td style="padding:10px 12px;">
+                      <div style="font-weight:600;color:#0F172A;">${esc(r.full_name)}</div>
+                      <div style="font-size:11.5px;color:#64748B;">${esc(r.employee_code || '')} · ${esc(r.department || '—')}</div>
+                    </td>
+                    <td style="padding:10px 10px;font-variant-numeric:tabular-nums;">
+                      <div style="font-weight:600;color:#0F172A;">${ev.attendance_days ?? 0}/${ev.expected_work_days ?? 22} công</div>
+                      <div style="font-size:11.5px;color:${(ev.chargeable_lates || ev.missed_checkout_count) ? '#DC2626' : '#64748B'};">${ev.late_count ?? 0} trễ · ${ev.missed_checkout_count ?? 0} quên out</div>
+                    </td>
+                    <td style="padding:10px 10px;font-variant-numeric:tabular-nums;">
+                      <div style="font-weight:600;color:#0F172A;">${ev.tasks_done ?? 0}/${ev.tasks_total ?? 0} xong</div>
+                      <div style="font-size:11.5px;color:${(ev.tasks_late || 0) >= 3 ? '#DC2626' : '#64748B'};">${ev.tasks_on_time ?? 0} đúng hạn · ${ev.tasks_late ?? 0} trễ</div>
+                    </td>
+                    <td style="padding:10px 10px;font-variant-numeric:tabular-nums;white-space:nowrap;">
+                      <span style="color:#EE4D2D;font-weight:700;">${r.group1_score}</span> / <span style="color:#1D4ED8;font-weight:700;">${r.group2_score}</span> / <span style="color:#047857;font-weight:700;">${r.group3_score}</span>
+                    </td>
+                    <td style="padding:10px 10px;font-variant-numeric:tabular-nums;">
+                      <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                        <strong style="font-size:14px;color:#0F172A;">${r.total_score}</strong>
+                        ${evalRatingBadgeHTML(r.rating, r.total_score)}
+                      </div>
+                    </td>
+                    <td style="padding:10px 10px;font-size:11.5px;color:${propColor};max-width:220px;">${esc(propText)}</td>
+                    <td style="padding:10px 12px;text-align:right;white-space:nowrap;">
+                      <button type="button" class="btn-secondary btn-xs btn-open-auto-eval" data-idx="${idx}" style="height:28px;padding:0 10px;font-size:12px;">Xem bằng chứng</button>
+                    </td>
+                  </tr>
+                `;
+              }).join('')}
+            </tbody>
+          </table>
+        </div>
+      `;
+
+      wrapEl.querySelectorAll('.btn-open-auto-eval').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const row = cachedRows[Number(btn.dataset.idx)];
+          if (row) openAutoEvalDetailModal(row, selMonth, selYear, loadAutoScores);
+        });
+      });
+    } catch (err) {
+      wrapEl.innerHTML = emptyHTML('triangleAlert', 'Không thể tải dữ liệu đánh giá tự động', err.message);
+    }
+  }
+
+  monthEl?.addEventListener('change', () => { selMonth = parseInt(monthEl.value, 10); loadAutoScores(); });
+  yearEl?.addEventListener('change', () => { selYear = parseInt(yearEl.value, 10); loadAutoScores(); });
+  btnRun?.addEventListener('click', async () => {
+    btnRun.disabled = true;
+    const orig = btnRun.innerHTML;
+    btnRun.textContent = 'Đang chấm toàn bộ...';
+    try {
+      const res = await api.runEvaluationAutoScoreBatch({ month: selMonth, year: selYear, notify_n8n: true });
+      toast(`Đã chấm điểm tự động cho ${res.count} nhân sự kỳ Tháng ${selMonth}/${selYear}!`, 'success');
+      await loadAutoScores();
+    } catch (err) {
+      toast(err.message || 'Lỗi chấm điểm tự động', 'error');
+    } finally {
+      btnRun.disabled = false;
+      btnRun.innerHTML = orig;
+    }
+  });
+
+  await loadAutoScores();
 }
