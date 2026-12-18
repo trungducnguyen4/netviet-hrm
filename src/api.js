@@ -556,7 +556,7 @@ export const api = {
   deleteCandidate: (id) => req('DELETE', `/api/candidates/${id}`).then(r => { inv('/api/candidates'); return r; }),
   clearAllCandidates: () => req('DELETE', '/api/candidates?all=1').then(r => { inv('/api/candidates'); return r; }),
   resendCandidateEmail: (id, d = {}) => req('POST', `/api/candidates/${id}/resend-email`, d).then(r => { inv('/api/candidates', '/api/recruitment/logs'); return r; }),
-  scoreCandidateAi: (id) => req('POST', `/api/candidates/${id}/ai-score`, {}).then(r => { inv('/api/candidates'); return r; }),
+  scoreCandidateAi: (id, payload = {}) => req('POST', `/api/candidates/${id}/ai-score`, payload || {}).then(r => { inv('/api/candidates'); return r; }),
   overrideCandidateShortlist: (id) => req('POST', `/api/candidates/${id}/shortlist-override`, {}).then(r => { inv('/api/candidates'); return r; }),
   bulkUploadCandidateCv: (formData) => req('POST', '/api/candidates/bulk-upload-cv', formData).then(r => { inv('/api/candidates'); return r; }),
   getRecruitmentJobs: () => req('GET', '/api/recruitment/jobs'),

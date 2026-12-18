@@ -4,6 +4,7 @@
 import { api } from '../api.js?v=20261209-recruitment-v1';
 import { esc, toast, fmtDate, openModal, closeModal } from '../utils.js?v=20261209-recruitment-v1';
 import { icon } from '../icons.js';
+import { renderPdfToCanvasPages, runTesseractOcr, matchEvidenceToOcrLines } from '../utils/cv-ocr.js?v=20261218-ocr-v1';
 
 const DRAWER_ID = 'nv-recruit-drawer-root';
 const CONFIRM_ID = 'nv-recruit-confirm-root';
@@ -108,6 +109,9 @@ export async function openCandidateDrawer(candSummary, me, canManageAll, onUpdat
       .nv-drawer-right { display:flex; flex-direction:column; min-height:0; min-width:0; background:#FFFFFF; }
       .nv-cv-stage { position:relative; width:100%; border-radius:10px; border:1px solid #E2E8F0; background:#FFFFFF; overflow:hidden; }
       .nv-cv-stage img { display:block; width:100%; height:auto; }
+      .nv-cv-pages-stage { display:flex; flex-direction:column; gap:12px; width:100%; }
+      .nv-cv-page { position:relative; width:100%; border-radius:10px; border:1px solid #E2E8F0; background:#FFFFFF; overflow:hidden; box-shadow:0 1px 3px rgba(15,23,42,0.06); }
+      .nv-cv-page canvas, .nv-cv-page img { display:block; width:100%; height:auto; }
       .nv-ev-box { position:absolute; border:2px solid; border-radius:4px; cursor:pointer; transition:all 0.15s ease; }
       .nv-ev-box.match { border-color:#10B981; background:rgba(16,185,129,0.14); }
       .nv-ev-box.warning { border-color:#F59E0B; background:rgba(245,158,11,0.16); }
@@ -171,6 +175,9 @@ export async function openCandidateDrawer(candSummary, me, canManageAll, onUpdat
   let rightTab = ['flow', 'ai', 'logs'].includes(initialRightTab) ? initialRightTab : 'flow';
   let draftStage = normalizeStageKey(cand.stage);
   let showDupBox = false;
+  let cachedPdfPages = null;
+  let cachedOcrLines = [];
+  let cachedOcrText = '';
 
   const panel = root.querySelector('.nv-drawer-panel');
 
@@ -301,23 +308,19 @@ export async function openCandidateDrawer(candSummary, me, canManageAll, onUpdat
             ${leftTab === 'cv' ? `
               ${cvEmbed ? `
                 <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
-                  <span style="font-size:12px;color:#64748B;">${evidenceHighlights.length ? `CV + ${evidenceHighlights.length} vùng highlight AI (di chuột hoặc bấm để soi)` : 'Xem trực tiếp tài liệu CV ứng viên'}</span>
+                  <span id="nv-cv-ocr-status" style="font-size:12px;color:#64748B;">${evidenceHighlights.length ? `CV + ${evidenceHighlights.length} vùng highlight AI (cuộn mượt dính chặt dòng)` : 'Xem trực tiếp tài liệu CV ứng viên'}</span>
                   <a href="${esc(cand.cv_storage_key ? `/api/candidates/${cand.id}/cv?disposition=attachment` : cand.cv_url)}" target="_blank" rel="noopener" class="btn-secondary btn-sm" style="text-decoration:none;display:inline-flex;align-items:center;gap:4px;">${icon('externalLink', 'xs')} <span>Mở tab mới / Tải về</span></a>
                 </div>
-                <div class="nv-cv-stage">
-                  ${isImageCv
-                    ? `<img src="${esc(cvEmbed)}" alt="CV ${esc(cand.name)}" />`
-                    : `<iframe src="${esc(cvEmbed)}" class="nv-cv-iframe" title="CV Preview"></iframe>`}
-                  ${evidenceHighlights.map((ev, idx) => {
-                    if (!Array.isArray(ev.bbox) || ev.bbox.length !== 4) return '';
-                    const [ymin, xmin, ymax, xmax] = ev.bbox;
-                    const top = (ymin / 10).toFixed(2);
-                    const left = (xmin / 10).toFixed(2);
-                    const height = Math.max(2, (ymax - ymin) / 10).toFixed(2);
-                    const width = Math.max(4, (xmax - xmin) / 10).toFixed(2);
-                    const sent = ['match', 'warning', 'gap'].includes(ev.sentiment) ? ev.sentiment : 'match';
-                    return `<div class="nv-ev-box ${sent}" data-ev-id="${esc(ev.id || ('ev-' + (idx + 1)))}" style="top:${top}%;left:${left}%;width:${width}%;height:${height}%;pointer-events:${isImageCv ? 'auto' : 'none'};" title="${esc(ev.criterion)}: ${esc(ev.note)}"><span class="nv-ev-num" style="pointer-events:auto;">${idx + 1}</span></div>`;
-                  }).join('')}
+                <div id="nv-cv-pages-stage" class="nv-cv-pages-stage">
+                  ${isImageCv ? `
+                    <div class="nv-cv-page" data-page="1">
+                      <img id="nv-cv-img-el" src="${esc(cvEmbed)}" alt="CV ${esc(cand.name)}" crossorigin="anonymous" />
+                    </div>
+                  ` : `
+                    <div style="padding:28px;text-align:center;color:#64748B;font-size:12.5px;background:#FFFFFF;border:1px solid #E2E8F0;border-radius:10px;">
+                      Đang dựng trang PDF bằng PDF.js để ghim highlight cố định khi cuộn...
+                    </div>
+                  `}
                 </div>
               ` : `
                 <div style="padding:36px 20px;text-align:center;background:#FFFFFF;border:1px dashed #CBD5E1;border-radius:12px;color:#64748B;">
@@ -682,22 +685,115 @@ export async function openCandidateDrawer(candSummary, me, canManageAll, onUpdat
       });
     });
 
-    // 1-click AI Rescore & Highlight right inside the unified drawer
+    // Mount scroll-locked highlights directly inside each .nv-cv-page wrapper
+    const mountPageHighlights = (items = []) => {
+      panel.querySelectorAll('.nv-cv-page .nv-ev-box').forEach(el => el.remove());
+      const snapped = cachedOcrLines.length ? matchEvidenceToOcrLines(items, cachedOcrLines) : items;
+      snapped.forEach((ev, idx) => {
+        if (!Array.isArray(ev.bbox) || ev.bbox.length !== 4) return;
+        const pageNum = ev.page || 1;
+        const pageEl = panel.querySelector(`.nv-cv-page[data-page="${pageNum}"]`) || panel.querySelector('.nv-cv-page');
+        if (!pageEl) return;
+        const [ymin, xmin, ymax, xmax] = ev.bbox;
+        const top = (ymin / 10).toFixed(2);
+        const left = (xmin / 10).toFixed(2);
+        const height = Math.max(2.2, (ymax - ymin) / 10).toFixed(2);
+        const width = Math.max(5, (xmax - xmin) / 10).toFixed(2);
+        const sent = ['match', 'warning', 'gap'].includes(ev.sentiment) ? ev.sentiment : 'match';
+        const box = document.createElement('div');
+        box.className = `nv-ev-box ${sent}`;
+        box.dataset.evId = ev.id || `ev-${idx + 1}`;
+        box.style.cssText = `top:${top}%;left:${left}%;width:${width}%;height:${height}%;`;
+        box.title = `${ev.criterion || ''}: ${ev.note || ''}`;
+        box.innerHTML = `<span class="nv-ev-num">${idx + 1}</span>`;
+        box.addEventListener('mouseenter', () => setActiveEv(box.dataset.evId));
+        box.addEventListener('click', () => {
+          if (rightTab !== 'ai') {
+            rightTab = 'ai';
+            renderDrawer();
+            setTimeout(() => setActiveEv(box.dataset.evId, 'card'), 40);
+          } else {
+            setActiveEv(box.dataset.evId, 'card');
+          }
+        });
+        pageEl.appendChild(box);
+      });
+    };
+
+    // Render PDF pages via PDF.js canvas (scroll-locked) or mount highlights on Image CV
+    if (leftTab === 'cv' && cvEmbed) {
+      if (isImageCv) {
+        mountPageHighlights(evidenceHighlights);
+      } else {
+        const stageEl = panel.querySelector('#nv-cv-pages-stage');
+        if (stageEl) {
+          if (cachedPdfPages && cachedPdfPages.canvases?.length) {
+            stageEl.innerHTML = '';
+            cachedPdfPages.canvases.forEach(c => stageEl.appendChild(c.pageWrap));
+            mountPageHighlights(evidenceHighlights);
+          } else {
+            renderPdfToCanvasPages(stageEl, cvEmbed, { maxPages: 3, scale: 1.45 })
+              .then((res) => {
+                cachedPdfPages = res;
+                if (res.nativeLines?.length && !cachedOcrLines.length) {
+                  cachedOcrLines = res.nativeLines;
+                  cachedOcrText = res.nativeLines.map(l => l.text).join('\n');
+                }
+                mountPageHighlights(evidenceHighlights);
+              })
+              .catch(() => {
+                stageEl.innerHTML = `<iframe src="${esc(cvEmbed)}" class="nv-cv-iframe" title="CV Preview"></iframe>`;
+              });
+          }
+        }
+      }
+    }
+
+    // 1-click OCR (PDF.js / Tesseract.js) + AI Rescore & Highlight right inside the unified drawer
     panel.querySelector('#nv-btn-rescore-ai')?.addEventListener('click', async (e) => {
       const btn = e.currentTarget;
       btn.disabled = true;
-      btn.textContent = 'Đang quét AI...';
+      btn.textContent = 'Đang đọc OCR...';
       try {
-        const res = await api.scoreCandidateAi(cand.id);
+        // 1. Extract real CV text & line bounding boxes if not yet extracted
+        if (!cachedOcrText || cachedOcrText.length < 40) {
+          if (isImageCv) {
+            const imgEl = panel.querySelector('#nv-cv-img-el');
+            if (imgEl) {
+              const ocrRes = await runTesseractOcr(
+                [{ page: 1, source: imgEl, width: imgEl.naturalWidth || 1000, height: imgEl.naturalHeight || 1000 }],
+                (msg) => { btn.textContent = msg; }
+              );
+              cachedOcrLines = ocrRes.lines || [];
+              cachedOcrText = ocrRes.fullText || '';
+            }
+          } else if (cachedPdfPages?.canvases?.length) {
+            const ocrRes = await runTesseractOcr(
+              cachedPdfPages.canvases.map(c => ({ page: c.page, source: c.canvas, width: c.canvas.width, height: c.canvas.height })),
+              (msg) => { btn.textContent = msg; }
+            );
+            cachedOcrLines = ocrRes.lines || [];
+            cachedOcrText = ocrRes.fullText || '';
+          }
+        }
+
+        btn.textContent = 'Đang chấm AI...';
+        const res = await api.scoreCandidateAi(cand.id, { ocr_text: cachedOcrText || '' });
         if (res.ok) {
+          const snappedCriteria = res.ai_criteria ? {
+            ...res.ai_criteria,
+            evidence_highlights: cachedOcrLines.length
+              ? matchEvidenceToOcrLines(res.ai_criteria.evidence_highlights || [], cachedOcrLines)
+              : (res.ai_criteria.evidence_highlights || []),
+          } : cand.ai_criteria;
           cand = {
             ...cand,
             ai_fit_score: res.ai_fit_score ?? cand.ai_fit_score,
             ai_recommendation: res.ai_recommendation ?? cand.ai_recommendation,
             ai_summary: res.ai_summary ?? cand.ai_summary,
             ai_skills: res.ai_skills ?? cand.ai_skills,
-            ai_criteria: res.ai_criteria ?? cand.ai_criteria,
-            ai_criteria_json: res.ai_criteria ? JSON.stringify(res.ai_criteria) : cand.ai_criteria_json,
+            ai_criteria: snappedCriteria,
+            ai_criteria_json: snappedCriteria ? JSON.stringify(snappedCriteria) : cand.ai_criteria_json,
             alt_position_suggested: res.alt_position_suggested ?? cand.alt_position_suggested,
             salary_over_budget: res.salary_over_budget ?? cand.salary_over_budget,
             education_status: res.education_status ?? cand.education_status,
@@ -705,7 +801,7 @@ export async function openCandidateDrawer(candSummary, me, canManageAll, onUpdat
             has_relevant_experience: res.has_relevant_experience ?? cand.has_relevant_experience,
             shortlist_status: res.shortlist_status ?? cand.shortlist_status,
           };
-          toast(`Đã chấm & trích xuất ${res.ai_criteria?.evidence_highlights?.length || 0} vùng highlight CV (${res.ai_fit_score}/100)`, 'success');
+          toast(`Đã OCR (${cachedOcrLines.length} dòng) & chấm AI: ${res.ai_fit_score}/100`, 'success');
           onUpdated?.(cand);
           leftTab = 'cv';
           rightTab = 'ai';
@@ -716,7 +812,7 @@ export async function openCandidateDrawer(candSummary, me, canManageAll, onUpdat
           btn.innerHTML = `${icon('sparkles', 'xs')} <span>Quét &amp; Highlight AI</span>`;
         }
       } catch (err) {
-        toast(err.message || 'Lỗi chấm AI', 'error');
+        toast(err.message || 'Lỗi OCR / chấm AI', 'error');
         btn.disabled = false;
         btn.innerHTML = `${icon('sparkles', 'xs')} <span>Quét &amp; Highlight AI</span>`;
       }

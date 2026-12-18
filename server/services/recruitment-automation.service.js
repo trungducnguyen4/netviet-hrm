@@ -1261,7 +1261,7 @@ function normalizeRealApiKey(raw) {
  * (supports both AI Studio `AIza...` and Vertex AI Express `AQ....` keys)
  * with automatic fallback to Cloudflare Workers AI (`env.AI`) when Gemini is unconfigured or unavailable.
  */
-export async function scoreCandidateWithGemini(env, candidate, jobOpening = null, fetchImpl = fetch) {
+export async function scoreCandidateWithGemini(env, candidate, jobOpening = null, fetchImpl = fetch, options = {}) {
   await ensureRecruitmentSchema(env);
   if (!candidate || !candidate.id) {
     return { ok: false, ai_score_status: 'error', ai_score_error: 'Không tìm thấy hồ sơ ứng viên', error: 'Không tìm thấy hồ sơ ứng viên' };
@@ -1307,6 +1307,7 @@ export async function scoreCandidateWithGemini(env, candidate, jobOpening = null
     `Mức lương kỳ vọng: ${candidate.expected_salary || 'Thỏa thuận'}`,
     `Tệp CV / Link CV: ${candidate.cv_original_filename || candidate.cv_url || 'Chưa đính kèm CV'}`,
     `Ghi chú / Giới thiệu: ${candidate.notes || 'Không có'}`,
+    options?.ocrText ? `\n--- NỘI DUNG CV THỰC TẾ (TRÍCH XUẤT TỪ PDF/OCR) ---\n${String(options.ocrText).slice(0, 6000)}\nHãy đọc kỹ nội dung CV thực tế ở trên, trích dẫn nguyên văn các dòng quan trọng vào evidence_highlights.quote và chấm điểm chính xác dựa trên kỹ năng/dự án thực tế xuất hiện trong CV!` : '',
     '',
     '--- MÔ TẢ VỊ TRÍ ĐANG TUYỂN ---',
     `Vị trí: ${job?.title || candidate.position || 'Chưa rõ'}`,
