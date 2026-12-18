@@ -554,6 +554,7 @@ export const api = {
   previewCandidateEmail: (id, d) => req('POST', `/api/candidates/${id}/preview-email`, d),
   onboardCandidate: (id, d = {}) => req('POST', `/api/candidates/${id}/onboard`, d).then(r => { inv('/api/candidates', '/api/users'); return r; }),
   deleteCandidate: (id) => req('DELETE', `/api/candidates/${id}`).then(r => { inv('/api/candidates'); return r; }),
+  clearAllCandidates: () => req('DELETE', '/api/candidates?all=1').then(r => { inv('/api/candidates'); return r; }),
   resendCandidateEmail: (id, d = {}) => req('POST', `/api/candidates/${id}/resend-email`, d).then(r => { inv('/api/candidates', '/api/recruitment/logs'); return r; }),
   scoreCandidateAi: (id) => req('POST', `/api/candidates/${id}/ai-score`, {}).then(r => { inv('/api/candidates'); return r; }),
   overrideCandidateShortlist: (id) => req('POST', `/api/candidates/${id}/shortlist-override`, {}).then(r => { inv('/api/candidates'); return r; }),

@@ -48,7 +48,7 @@ export function closeCandidateDrawer() {
   document.getElementById(CONFIRM_ID)?.remove();
 }
 
-export async function openCandidateDrawer(candSummary, me, canManageAll, onUpdated) {
+export async function openCandidateDrawer(candSummary, me, canManageAll, onUpdated, { initialRightTab = 'flow' } = {}) {
   closeCandidateDrawer();
 
   const root = document.createElement('div');
@@ -63,6 +63,19 @@ export async function openCandidateDrawer(candSummary, me, canManageAll, onUpdat
       .nv-drawer-split { flex:1; min-height:0; display:grid; grid-template-columns:58% 42%; overflow:hidden; }
       .nv-drawer-left { border-right:1px solid #E2E8F0; display:flex; flex-direction:column; min-height:0; min-width:0; background:#F8FAFC; }
       .nv-drawer-right { display:flex; flex-direction:column; min-height:0; min-width:0; background:#FFFFFF; }
+      .nv-cv-stage { position:relative; width:100%; border-radius:10px; border:1px solid #E2E8F0; background:#FFFFFF; overflow:hidden; }
+      .nv-cv-stage img { display:block; width:100%; height:auto; }
+      .nv-ev-box { position:absolute; border:2px solid; border-radius:4px; cursor:pointer; transition:all 0.15s ease; }
+      .nv-ev-box.match { border-color:#10B981; background:rgba(16,185,129,0.14); }
+      .nv-ev-box.warning { border-color:#F59E0B; background:rgba(245,158,11,0.16); }
+      .nv-ev-box.gap { border-color:#EF4444; background:rgba(239,68,68,0.14); }
+      .nv-ev-box.active { z-index:10; box-shadow:0 0 0 3px rgba(238,77,45,0.35); border-width:2.5px; }
+      .nv-ev-num { position:absolute; top:-10px; left:-2px; width:18px; height:18px; border-radius:999px; color:#fff; font-size:10px; font-weight:700; display:flex; align-items:center; justify-content:center; box-shadow:0 1px 3px rgba(0,0,0,0.2); }
+      .nv-ev-box.match .nv-ev-num { background:#10B981; }
+      .nv-ev-box.warning .nv-ev-num { background:#F59E0B; }
+      .nv-ev-box.gap .nv-ev-num { background:#EF4444; }
+      .nv-ev-card { padding:10px 12px; border-radius:10px; border:1px solid #E2E8F0; background:#FFFFFF; cursor:pointer; transition:all 0.15s ease; }
+      .nv-ev-card:hover, .nv-ev-card.active { border-color:#EE4D2D; background:#FFF8F6; box-shadow:0 2px 8px rgba(238,77,45,0.1); }
       .nv-drawer-tabs { display:flex; gap:4px; padding:10px 16px 0; border-bottom:1px solid #E2E8F0; background:#FFFFFF; flex-shrink:0; overflow-x:auto; }
       .nv-drawer-tab { border:none; background:transparent; padding:8px 12px; font-size:12.5px; font-weight:600; color:#64748B; border-bottom:2px solid transparent; cursor:pointer; display:inline-flex; align-items:center; gap:6px; white-space:nowrap; }
       .nv-drawer-tab.active { color:#EE4D2D; border-bottom-color:#EE4D2D; }
@@ -112,7 +125,7 @@ export async function openCandidateDrawer(candSummary, me, canManageAll, onUpdat
   const interviewers = detail.interviewers || [];
 
   let leftTab = 'cv';
-  let rightTab = 'flow';
+  let rightTab = ['flow', 'ai', 'logs'].includes(initialRightTab) ? initialRightTab : 'flow';
   let draftStage = normalizeStageKey(cand.stage);
   let showDupBox = false;
 
@@ -130,6 +143,21 @@ export async function openCandidateDrawer(candSummary, me, canManageAll, onUpdat
     const cvEmbed = cand.cv_storage_key
       ? `/api/candidates/${cand.id}/cv`
       : toEmbedUrl(cand.cv_url);
+    const isImageCv = Boolean(
+      cvEmbed && (
+        String(cand.cv_content_type || '').toLowerCase().startsWith('image/') ||
+        /\.(png|jpg|jpeg|webp)(\?|$)/i.test(String(cand.cv_original_filename || cand.cv_url || ''))
+      )
+    );
+    let parsedCriteria = null;
+    try {
+      parsedCriteria = cand.ai_criteria || (cand.ai_criteria_json ? JSON.parse(cand.ai_criteria_json) : null);
+    } catch (_) { parsedCriteria = null; }
+    const evidenceHighlights = Array.isArray(parsedCriteria?.evidence_highlights) ? parsedCriteria.evidence_highlights : [];
+    const aiHasScore = cand.ai_fit_score !== null && cand.ai_fit_score !== undefined && cand.ai_fit_score !== '';
+    const aiScore = aiHasScore ? Math.max(0, Math.min(100, Math.round(Number(cand.ai_fit_score)))) : null;
+    const aiSkills = String(cand.ai_skills || '').split(',').map(s => s.trim()).filter(Boolean);
+    const missingSkills = Array.isArray(parsedCriteria?.missing_skills) ? parsedCriteria.missing_skills : [];
     const portfolioList = String(cand.portfolio_links || '')
       .split(/[\n,]+/)
       .map(s => s.trim())
@@ -203,10 +231,24 @@ export async function openCandidateDrawer(candSummary, me, canManageAll, onUpdat
             ${leftTab === 'cv' ? `
               ${cvEmbed ? `
                 <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
-                  <span style="font-size:12px;color:#64748B;">Xem trực tiếp tài liệu CV ứng viên</span>
+                  <span style="font-size:12px;color:#64748B;">${isImageCv && evidenceHighlights.length ? `Ảnh CV + ${evidenceHighlights.length} vùng highlight AI (di chuột hoặc bấm để soi)` : 'Xem trực tiếp tài liệu CV ứng viên'}</span>
                   <a href="${esc(cand.cv_storage_key ? `/api/candidates/${cand.id}/cv?disposition=attachment` : cand.cv_url)}" target="_blank" rel="noopener" class="btn-secondary btn-sm" style="text-decoration:none;display:inline-flex;align-items:center;gap:4px;">${icon('externalLink', 'xs')} <span>Mở tab mới / Tải về</span></a>
                 </div>
-                <iframe src="${esc(cvEmbed)}" class="nv-cv-iframe" title="CV Preview"></iframe>
+                ${isImageCv ? `
+                  <div class="nv-cv-stage">
+                    <img src="${esc(cvEmbed)}" alt="CV ${esc(cand.name)}" />
+                    ${evidenceHighlights.map((ev, idx) => {
+                      if (!Array.isArray(ev.bbox) || ev.bbox.length !== 4) return '';
+                      const [ymin, xmin, ymax, xmax] = ev.bbox;
+                      const top = (ymin / 10).toFixed(2);
+                      const left = (xmin / 10).toFixed(2);
+                      const height = Math.max(2, (ymax - ymin) / 10).toFixed(2);
+                      const width = Math.max(4, (xmax - xmin) / 10).toFixed(2);
+                      const sent = ['match', 'warning', 'gap'].includes(ev.sentiment) ? ev.sentiment : 'match';
+                      return `<div class="nv-ev-box ${sent}" data-ev-id="${esc(ev.id || ('ev-' + (idx + 1)))}" style="top:${top}%;left:${left}%;width:${width}%;height:${height}%;" title="${esc(ev.criterion)}: ${esc(ev.note)}"><span class="nv-ev-num">${idx + 1}</span></div>`;
+                    }).join('')}
+                  </div>
+                ` : `<iframe src="${esc(cvEmbed)}" class="nv-cv-iframe" title="CV Preview"></iframe>`}
               ` : `
                 <div style="padding:36px 20px;text-align:center;background:#FFFFFF;border:1px dashed #CBD5E1;border-radius:12px;color:#64748B;">
                   <div style="margin-bottom:8px;">${icon('fileText', 'lg')}</div>
@@ -258,8 +300,9 @@ export async function openCandidateDrawer(candSummary, me, canManageAll, onUpdat
         <!-- RIGHT COLUMN: STAGE-DRIVEN FLOW / EMAIL LOGS -->
         <div class="nv-drawer-right">
           <div class="nv-drawer-tabs">
-            <button type="button" class="nv-drawer-tab ${rightTab === 'flow' ? 'active' : ''}" data-right-tab="flow">${icon('clipboardCheck', 'xs')} <span>Xử lý theo trạng thái</span></button>
-            <button type="button" class="nv-drawer-tab ${rightTab === 'logs' ? 'active' : ''}" data-right-tab="logs">${icon('mail', 'xs')} <span>Nhật ký &amp; Email (${emailLogs.length})</span></button>
+            <button type="button" class="nv-drawer-tab ${rightTab === 'flow' ? 'active' : ''}" data-right-tab="flow">${icon('clipboardCheck', 'xs')} <span>Xử lý</span></button>
+            <button type="button" class="nv-drawer-tab ${rightTab === 'ai' ? 'active' : ''}" data-right-tab="ai">${icon('sparkles', 'xs')} <span>Đánh giá AI ${aiScore !== null ? `(${aiScore}%)` : ''}</span></button>
+            <button type="button" class="nv-drawer-tab ${rightTab === 'logs' ? 'active' : ''}" data-right-tab="logs">${icon('mail', 'xs')} <span>Email (${emailLogs.length})</span></button>
           </div>
           <div class="nv-drawer-scroll">
             ${rightTab === 'flow' ? `
@@ -390,6 +433,78 @@ export async function openCandidateDrawer(candSummary, me, canManageAll, onUpdat
                   ` : ''}
                 </div>
               </form>
+            ` : rightTab === 'ai' ? `
+              <div style="display:flex;flex-direction:column;gap:12px;padding-bottom:24px;">
+                <div style="padding:12px 14px;border-radius:10px;background:#F8FAFC;border:1px solid #E2E8F0;display:flex;flex-direction:column;gap:8px;">
+                  <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+                    <div>
+                      <div style="font-size:11.5px;font-weight:700;color:#64748B;text-transform:uppercase;">Mức độ phù hợp JD (AI)</div>
+                      <div style="font-size:22px;font-weight:800;color:${aiScore === null ? '#64748B' : aiScore >= 75 ? '#047857' : aiScore >= 55 ? '#B45309' : '#B91C1C'};font-variant-numeric:tabular-nums;">
+                        ${aiScore !== null ? `${aiScore}% <span style="font-size:13px;font-weight:500;color:#94A3B8;">/ 100</span>` : 'Chưa chấm AI'}
+                      </div>
+                    </div>
+                    <button type="button" id="nv-btn-rescore-ai" class="btn-primary btn-sm" style="display:inline-flex;align-items:center;gap:5px;">${icon('sparkles', 'xs')} <span>Quét &amp; Highlight AI</span></button>
+                  </div>
+                  ${aiScore !== null ? `
+                    <div style="width:100%;height:7px;border-radius:999px;background:#E2E8F0;overflow:hidden;">
+                      <div style="width:${aiScore}%;height:100%;border-radius:999px;background:${aiScore >= 75 ? '#10B981' : aiScore >= 55 ? '#F59E0B' : '#EF4444'};"></div>
+                    </div>
+                  ` : ''}
+                  ${cand.ai_recommendation ? `<div style="font-size:12.5px;font-weight:700;color:#0F172A;">Khuyến nghị: <span style="color:#EE4D2D;">${esc(cand.ai_recommendation)}</span></div>` : ''}
+                  ${cand.alt_position_suggested ? `<div style="font-size:12px;color:#6D28D9;font-weight:600;">Gợi ý vị trí phù hợp hơn: ${esc(cand.alt_position_suggested)}</div>` : ''}
+                  ${cand.ai_summary ? `<div style="font-size:12.5px;color:#334155;line-height:1.55;">${esc(cand.ai_summary)}</div>` : ''}
+                </div>
+
+                ${aiSkills.length || missingSkills.length ? `
+                  <div style="display:flex;flex-direction:column;gap:8px;padding:10px 12px;border-radius:10px;border:1px solid #E2E8F0;background:#FFFFFF;">
+                    ${aiSkills.length ? `
+                      <div>
+                        <div style="font-size:11px;font-weight:700;color:#047857;text-transform:uppercase;margin-bottom:5px;">Kỹ năng khớp JD</div>
+                        <div style="display:flex;flex-wrap:wrap;gap:5px;">${aiSkills.map(sk => `<span style="padding:2px 8px;border-radius:999px;background:#ECFDF5;border:1px solid #A7F3D0;color:#065F46;font-size:11.5px;font-weight:600;">${esc(sk)}</span>`).join('')}</div>
+                      </div>
+                    ` : ''}
+                    ${missingSkills.length ? `
+                      <div>
+                        <div style="font-size:11px;font-weight:700;color:#B91C1C;text-transform:uppercase;margin-bottom:5px;">Kỹ năng còn thiếu</div>
+                        <div style="display:flex;flex-wrap:wrap;gap:5px;">${missingSkills.map(sk => `<span style="padding:2px 8px;border-radius:999px;background:#FEF2F2;border:1px solid #FECACA;color:#991B1B;font-size:11.5px;font-weight:600;">${esc(sk)}</span>`).join('')}</div>
+                      </div>
+                    ` : ''}
+                  </div>
+                ` : ''}
+
+                <div style="display:flex;flex-direction:column;gap:8px;">
+                  <div style="display:flex;justify-content:space-between;align-items:center;">
+                    <span style="font-size:11.5px;font-weight:700;color:#0F172A;text-transform:uppercase;">Dẫn chứng AI trích xuất từ CV (${evidenceHighlights.length})</span>
+                    ${evidenceHighlights.length ? `<span style="font-size:11px;color:#64748B;">Di chuột / bấm để soi</span>` : ''}
+                  </div>
+                  ${evidenceHighlights.length ? evidenceHighlights.map((ev, idx) => {
+                    const sent = ['match', 'warning', 'gap'].includes(ev.sentiment) ? ev.sentiment : 'match';
+                    const sentBadge = sent === 'match'
+                      ? `<span style="padding:1px 7px;border-radius:999px;background:#ECFDF5;color:#047857;font-size:11px;font-weight:700;">Khớp JD</span>`
+                      : sent === 'warning'
+                        ? `<span style="padding:1px 7px;border-radius:999px;background:#FFFBEB;color:#B45309;font-size:11px;font-weight:700;">Cần lưu ý</span>`
+                        : `<span style="padding:1px 7px;border-radius:999px;background:#FEF2F2;color:#B91C1C;font-size:11px;font-weight:700;">Thiếu / Rủi ro</span>`;
+                    const numBg = sent === 'match' ? '#10B981' : sent === 'warning' ? '#F59E0B' : '#EF4444';
+                    return `
+                      <div class="nv-ev-card" data-ev-id="${esc(ev.id || ('ev-' + (idx + 1)))}">
+                        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:5px;">
+                          <div style="display:flex;align-items:center;gap:6px;">
+                            <span style="width:18px;height:18px;border-radius:999px;background:${numBg};color:#fff;font-size:10.5px;font-weight:700;display:inline-flex;align-items:center;justify-content:center;">${idx + 1}</span>
+                            <strong style="font-size:12.5px;color:#0F172A;">${esc(ev.criterion || 'Tiêu chí JD')}</strong>
+                          </div>
+                          ${sentBadge}
+                        </div>
+                        ${ev.quote ? `<div style="font-size:12px;color:#334155;font-style:italic;padding-left:8px;border-left:2px solid ${numBg};margin-bottom:4px;">"${esc(ev.quote)}"</div>` : ''}
+                        ${ev.note ? `<div style="font-size:12px;color:#475569;line-height:1.45;">${esc(ev.note)}</div>` : ''}
+                      </div>
+                    `;
+                  }).join('') : `
+                    <div style="padding:18px;border-radius:10px;border:1px dashed #CBD5E1;text-align:center;color:#64748B;font-size:12.5px;">
+                      Chưa có vùng highlight bằng chứng. Bấm <strong>Quét &amp; Highlight AI</strong> ở trên để AI phân tích và khoanh vùng trực tiếp trên CV.
+                    </div>
+                  `}
+                </div>
+              </div>
             ` : `
               <div style="display:flex;flex-direction:column;gap:10px;">
                 <div style="display:flex;justify-content:space-between;align-items:center;">
@@ -440,6 +555,74 @@ export async function openCandidateDrawer(candSummary, me, canManageAll, onUpdat
     });
     panel.querySelectorAll('.nv-stage-pill').forEach(btn => {
       btn.addEventListener('click', () => switchDraftStage(btn.dataset.stage));
+    });
+
+    // Two-way highlight sync between left CV bounding boxes & right AI evidence cards
+    const setActiveEv = (evId, scrollTarget = null) => {
+      panel.querySelectorAll('.nv-ev-box, .nv-ev-card').forEach(el => {
+        el.classList.toggle('active', el.dataset.evId === evId);
+      });
+      if (scrollTarget === 'box') {
+        panel.querySelector(`.nv-ev-box[data-ev-id="${evId}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      } else if (scrollTarget === 'card') {
+        panel.querySelector(`.nv-ev-card[data-ev-id="${evId}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      }
+    };
+    panel.querySelectorAll('.nv-ev-card').forEach(card => {
+      card.addEventListener('mouseenter', () => setActiveEv(card.dataset.evId));
+      card.addEventListener('click', () => setActiveEv(card.dataset.evId, 'box'));
+    });
+    panel.querySelectorAll('.nv-ev-box').forEach(box => {
+      box.addEventListener('mouseenter', () => setActiveEv(box.dataset.evId));
+      box.addEventListener('click', () => {
+        if (rightTab !== 'ai') {
+          rightTab = 'ai';
+          renderDrawer();
+          setTimeout(() => setActiveEv(box.dataset.evId, 'card'), 40);
+        } else {
+          setActiveEv(box.dataset.evId, 'card');
+        }
+      });
+    });
+
+    // 1-click AI Rescore & Highlight right inside the unified drawer
+    panel.querySelector('#nv-btn-rescore-ai')?.addEventListener('click', async (e) => {
+      const btn = e.currentTarget;
+      btn.disabled = true;
+      btn.textContent = 'Đang quét AI...';
+      try {
+        const res = await api.scoreCandidateAi(cand.id);
+        if (res.ok) {
+          cand = {
+            ...cand,
+            ai_fit_score: res.ai_fit_score ?? cand.ai_fit_score,
+            ai_recommendation: res.ai_recommendation ?? cand.ai_recommendation,
+            ai_summary: res.ai_summary ?? cand.ai_summary,
+            ai_skills: res.ai_skills ?? cand.ai_skills,
+            ai_criteria: res.ai_criteria ?? cand.ai_criteria,
+            ai_criteria_json: res.ai_criteria ? JSON.stringify(res.ai_criteria) : cand.ai_criteria_json,
+            alt_position_suggested: res.alt_position_suggested ?? cand.alt_position_suggested,
+            salary_over_budget: res.salary_over_budget ?? cand.salary_over_budget,
+            education_status: res.education_status ?? cand.education_status,
+            hands_on_months: res.hands_on_months ?? cand.hands_on_months,
+            has_relevant_experience: res.has_relevant_experience ?? cand.has_relevant_experience,
+            shortlist_status: res.shortlist_status ?? cand.shortlist_status,
+          };
+          toast(`Đã chấm & trích xuất ${res.ai_criteria?.evidence_highlights?.length || 0} vùng highlight CV (${res.ai_fit_score}/100)`, 'success');
+          onUpdated?.(cand);
+          leftTab = 'cv';
+          rightTab = 'ai';
+          renderDrawer();
+        } else {
+          toast(`Lỗi chấm AI: ${res.ai_score_error || res.error}`, 'error');
+          btn.disabled = false;
+          btn.innerHTML = `${icon('sparkles', 'xs')} <span>Quét &amp; Highlight AI</span>`;
+        }
+      } catch (err) {
+        toast(err.message || 'Lỗi chấm AI', 'error');
+        btn.disabled = false;
+        btn.innerHTML = `${icon('sparkles', 'xs')} <span>Quét &amp; Highlight AI</span>`;
+      }
     });
 
     // Quick Meet / Zoom launchers inside Interview box
