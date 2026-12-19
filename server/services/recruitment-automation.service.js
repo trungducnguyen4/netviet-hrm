@@ -1323,6 +1323,7 @@ export async function scoreCandidateWithGemini(env, candidate, jobOpening = null
 
   // Load stored CV binary (image or PDF <= 4MB) for Gemini Vision multimodal reading
   let cvInlinePart = null;
+  let cvMarkdownText = '';
   if (candidate.cv_storage_key && String(candidate.cv_storage_key).startsWith('d1:candidate_cv:')) {
     const cvRow = await env.DB.prepare(
       'SELECT content_type, byte_size, base64_data FROM candidate_cv_files WHERE candidate_id = ?'
@@ -1330,14 +1331,34 @@ export async function scoreCandidateWithGemini(env, candidate, jobOpening = null
     const mime = String(cvRow?.content_type || candidate.cv_content_type || '').toLowerCase();
     if (cvRow?.base64_data && Number(cvRow.byte_size || 0) <= 4 * 1024 * 1024 && (mime.startsWith('image/') || mime === 'application/pdf')) {
       cvInlinePart = { inlineData: { mimeType: mime, data: cvRow.base64_data } };
+      // Free PDF -> Markdown conversion via Cloudflare Workers AI.toMarkdown()
+      if (mime === 'application/pdf' && !options?.ocrText && env?.AI && typeof env.AI.toMarkdown === 'function') {
+        try {
+          const bin = atob(cvRow.base64_data);
+          const bytes = new Uint8Array(bin.length);
+          for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i);
+          const mdOut = await env.AI.toMarkdown([
+            { name: candidate.cv_original_filename || 'cv.pdf', blob: new Blob([bytes], { type: 'application/pdf' }) },
+          ]);
+          const firstMd = Array.isArray(mdOut) ? mdOut[0] : mdOut;
+          if (firstMd?.data) {
+            cvMarkdownText = String(firstMd.data).trim().slice(0, 6000);
+          }
+        } catch (mdErr) {
+          console.warn('[ai-score] AI.toMarkdown fallback:', mdErr?.message || mdErr);
+        }
+      }
     }
   }
+  const effectivePrompt = cvMarkdownText
+    ? `${prompt}\n\n--- NỘI DUNG CV (MARKDOWN TỪ CLOUDFLARE AI.toMarkdown) ---\n${cvMarkdownText}\nHãy đọc kỹ nội dung Markdown ở trên và trích dẫn nguyên văn các dòng quan trọng vào evidence_highlights.quote!`
+    : prompt;
 
   // 1. Primary: Google Gemini (supports both AI Studio AIza... and Vertex Express AQ.... keys)
   if (apiKey) {
     const isVertexExpress = apiKey.startsWith('AQ.');
     const candidateModels = ['gemini-2.5-flash', 'gemini-2.0-flash', 'gemini-flash-latest'];
-    const geminiParts = cvInlinePart ? [{ text: prompt }, cvInlinePart] : [{ text: prompt }];
+    const geminiParts = cvInlinePart ? [{ text: effectivePrompt }, cvInlinePart] : [{ text: effectivePrompt }];
     for (const model of candidateModels) {
       try {
         const url = isVertexExpress
