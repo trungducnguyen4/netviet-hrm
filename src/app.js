@@ -35,6 +35,7 @@ async function getView(name) {
     else if (name === 'assets')      _viewModules[name] = await import('./views/assets.js?v=20260903-fix-v1');
     else if (name === 'audit-logs')  _viewModules[name] = await import('./views/audit-logs.js?v=20261205-audit-logs-v1');
     else if (name === 'rag-control') _viewModules[name] = await import('./views/rag-control.js?v=20261218-rag-tree-v2');
+    else if (name === 'permissions') _viewModules[name] = await import('./views/permissions.js?v=20261219-perm-matrix-v1');
     else if (name === 'db-admin')    _viewModules[name] = await import('./views/dbadmin.js');
     else if (name === 'chat')        _viewModules[name] = await import('./views/chat.js?v=20260826-audio-notification-chimes-v20');
     else if (name === 'announcements') _viewModules[name] = await import('./views/announcements.js?v=20260919-announcements-v2');
@@ -722,6 +723,7 @@ function initApp() {
   document.getElementById('recruitment-nav-item')?.classList.toggle('hidden', !canAccessRecruitment(me));
   document.getElementById('audit-logs-nav-item')?.classList.toggle('hidden', !canAccessAuditLogs(me));
   document.getElementById('rag-control-nav-item')?.classList.toggle('hidden', !canAccessAuditLogs(me));
+  document.getElementById('permissions-nav-item')?.classList.toggle('hidden', !canAccessAuditLogs(me));
   document.getElementById('db-admin-nav-item')?.classList.toggle('hidden', me.role !== 'admin');
   const alertButton = document.getElementById('employee-alert-button');
   alertButton?.classList.remove('hidden');
@@ -936,6 +938,11 @@ async function route() {
     return;
   }
 
+  if (path === 'permissions' && me && !canAccessAuditLogs(me)) {
+    toast('Bạn không có quyền truy cập Ma trận phân quyền', 'error');
+    window.location.hash = '#/dashboard';
+    return;
+  }
   if (path === 'rag-control' && me && !canAccessAuditLogs(me)) {
     toast('Bạn không có quyền truy cập màn hình Kiểm soát RAG AI', 'warning');
     location.hash = '#/dashboard';
