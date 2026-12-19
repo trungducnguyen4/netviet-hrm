@@ -296,27 +296,105 @@ export async function renderRecruitment(el, me) {
 
         const statsEl = document.getElementById('recruit-stats');
         if (statsEl) {
-          const total = allCandidates.length;
-          const newCount = allCandidates.filter(c => c.stage === 'received').length;
-          const active = allCandidates.filter(c => !['hired', 'rejected'].includes(c.stage)).length;
-          const hired = allCandidates.filter(c => c.stage === 'hired').length;
-          const sentEmails = allCandidates.filter(c => c.email_status === 'sent').length;
+          const total = allCandidates.length || 1;
+          const stageCounts = STAGES.map(s => ({
+            ...s,
+            count: allCandidates.filter(c => normalizeStageKey(c.stage) === s.key).length,
+          }));
+          const circumference = 2 * Math.PI * 34;
+          let offsetAcc = 0;
+          const donutSegments = stageCounts.filter(s => s.count > 0).map(s => {
+            const len = (s.count / total) * circumference;
+            const seg = `<circle cx="44" cy="44" r="34" fill="none" stroke="${s.color}" stroke-width="11" stroke-dasharray="${len.toFixed(1)} ${(circumference - len).toFixed(1)}" stroke-dashoffset="${(-offsetAcc).toFixed(1)}" transform="rotate(-90 44 44)" />`;
+            offsetAcc += len;
+            return seg;
+          }).join('');
+
+          const scored = allCandidates.filter(c => c.ai_fit_score !== null && c.ai_fit_score !== undefined && c.ai_fit_score !== '');
+          const fitHigh = scored.filter(c => Number(c.ai_fit_score) >= 75).length;
+          const fitMid = scored.filter(c => Number(c.ai_fit_score) >= 55 && Number(c.ai_fit_score) < 75).length;
+          const fitLow = scored.filter(c => Number(c.ai_fit_score) < 55).length;
+          const fitNone = allCandidates.length - scored.length;
+          const fitBars = [
+            { label: 'Phù hợp (≥75%)', count: fitHigh, color: '#10B981' },
+            { label: 'Cân nhắc (55–74%)', count: fitMid, color: '#F59E0B' },
+            { label: 'Chưa đạt (<55%)', count: fitLow, color: '#EF4444' },
+            { label: 'Chưa chấm AI', count: fitNone, color: '#CBD5E1' },
+          ];
+
+          const mailedCount = allCandidates.filter(c => String(c.email_status || '').toLowerCase() === 'sent').length;
+          const avgAi = scored.length ? Math.round(scored.reduce((s, c) => s + Number(c.ai_fit_score || 0), 0) / scored.length) : 0;
+          const progressRows = [
+            { label: 'Đã chấm điểm AI', val: scored.length, pct: Math.round((scored.length / total) * 100), color: '#EE4D2D' },
+            { label: 'Đã gửi Auto-Mail', val: mailedCount, pct: Math.round((mailedCount / total) * 100), color: '#2563EB' },
+            { label: 'Điểm AI trung bình', val: `${avgAi}/100`, pct: avgAi, color: avgAi >= 70 ? '#10B981' : avgAi >= 50 ? '#F59E0B' : '#EF4444' },
+          ];
+
+          statsEl.style.display = 'grid';
+          statsEl.style.gridTemplateColumns = 'repeat(auto-fit, minmax(260px, 1fr))';
+          statsEl.style.gap = '12px';
           statsEl.innerHTML = `
-            <div class="stat-card" style="--stat-color:#EE4D2D;--stat-bg:#FFF3F0;padding:14px;">
-              <div class="stat-val" style="font-size:22px;font-variant-numeric:tabular-nums;">${total}</div>
-              <div class="stat-label">Tổng hồ sơ (${newCount} mới)</div>
+            <div class="card" style="padding:12px 14px;border:1px solid #E2E8F0;border-radius:10px;background:#fff;">
+              <div style="font-size:11.5px;font-weight:700;color:#475569;text-transform:uppercase;letter-spacing:0.04em;margin-bottom:10px;display:flex;align-items:center;justify-content:space-between;">
+                <span>Tỉ lệ trạng thái CV</span><span style="color:#0F172A;font-variant-numeric:tabular-nums;">${allCandidates.length} hồ sơ</span>
+              </div>
+              <div style="display:flex;align-items:center;gap:14px;">
+                <svg width="88" height="88" viewBox="0 0 88 88" style="flex-shrink:0;">
+                  <circle cx="44" cy="44" r="34" fill="none" stroke="#F1F5F9" stroke-width="11" />
+                  ${donutSegments}
+                  <text x="44" y="42" text-anchor="middle" font-size="14" font-weight="800" fill="#0F172A">${allCandidates.length}</text>
+                  <text x="44" y="55" text-anchor="middle" font-size="9" font-weight="600" fill="#64748B">CV</text>
+                </svg>
+                <div style="display:grid;gap:4px;flex:1;min-width:0;">
+                  ${stageCounts.map(s => `
+                    <div style="display:flex;align-items:center;justify-content:space-between;font-size:11.5px;color:#334155;">
+                      <span style="display:inline-flex;align-items:center;gap:6px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"><span style="width:8px;height:8px;border-radius:50%;background:${s.color};flex-shrink:0;"></span>${esc(s.label)}</span>
+                      <span style="font-weight:700;color:#0F172A;font-variant-numeric:tabular-nums;">${s.count} (${Math.round((s.count / total) * 100)}%)</span>
+                    </div>
+                  `).join('')}
+                </div>
+              </div>
             </div>
-            <div class="stat-card" style="--stat-color:#F59E0B;--stat-bg:#FEF3C7;padding:14px;">
-              <div class="stat-val" style="font-size:22px;font-variant-numeric:tabular-nums;">${active}</div>
-              <div class="stat-label">Đang xử lý</div>
+
+            <div class="card" style="padding:12px 14px;border:1px solid #E2E8F0;border-radius:10px;background:#fff;">
+              <div style="font-size:11.5px;font-weight:700;color:#475569;text-transform:uppercase;letter-spacing:0.04em;margin-bottom:10px;display:flex;align-items:center;justify-content:space-between;">
+                <span>Phân bố điểm AI</span><span style="color:#64748B;font-variant-numeric:tabular-nums;">${scored.length}/${allCandidates.length} đã chấm</span>
+              </div>
+              <div style="display:grid;gap:8px;">
+                ${fitBars.map(b => {
+                  const pct = Math.round((b.count / total) * 100);
+                  return `
+                    <div>
+                      <div style="display:flex;justify-content:space-between;font-size:11.5px;margin-bottom:3px;color:#334155;">
+                        <span>${esc(b.label)}</span>
+                        <span style="font-weight:700;color:#0F172A;font-variant-numeric:tabular-nums;">${b.count} · ${pct}%</span>
+                      </div>
+                      <div style="height:7px;border-radius:999px;background:#F1F5F9;overflow:hidden;">
+                        <div style="width:${pct}%;height:100%;border-radius:999px;background:${b.color};transition:width .25s ease;"></div>
+                      </div>
+                    </div>
+                  `;
+                }).join('')}
+              </div>
             </div>
-            <div class="stat-card" style="--stat-color:#10B981;--stat-bg:#D1FAE5;padding:14px;">
-              <div class="stat-val" style="font-size:22px;font-variant-numeric:tabular-nums;">${hired}</div>
-              <div class="stat-label">Đã tuyển</div>
-            </div>
-            <div class="stat-card" style="--stat-color:#2563EB;--stat-bg:#DBEAFE;padding:14px;">
-              <div class="stat-val" style="font-size:22px;font-variant-numeric:tabular-nums;">${sentEmails}</div>
-              <div class="stat-label">Gmail đã gửi tự động</div>
+
+            <div class="card" style="padding:12px 14px;border:1px solid #E2E8F0;border-radius:10px;background:#fff;">
+              <div style="font-size:11.5px;font-weight:700;color:#475569;text-transform:uppercase;letter-spacing:0.04em;margin-bottom:10px;display:flex;align-items:center;justify-content:space-between;">
+                <span>Tiến độ xử lý tự động</span><span style="color:#EE4D2D;font-weight:700;">Live</span>
+              </div>
+              <div style="display:grid;gap:11px;">
+                ${progressRows.map(p => `
+                  <div>
+                    <div style="display:flex;justify-content:space-between;font-size:11.5px;margin-bottom:4px;color:#334155;">
+                      <span>${esc(p.label)}</span>
+                      <span style="font-weight:700;color:#0F172A;font-variant-numeric:tabular-nums;">${p.val} (${p.pct}%)</span>
+                    </div>
+                    <div style="height:8px;border-radius:999px;background:#F1F5F9;overflow:hidden;">
+                      <div style="width:${Math.min(100, Math.max(0, p.pct))}%;height:100%;border-radius:999px;background:${p.color};transition:width .25s ease;"></div>
+                    </div>
+                  </div>
+                `).join('')}
+              </div>
             </div>
           `;
         }
@@ -416,110 +494,6 @@ export async function renderRecruitment(el, me) {
             .recruit-mobile-cards { display:grid; gap:10px; }
           }
         </style>
-        ${(() => {
-          const pool = allCandidates.length ? allCandidates : (pageData.rows || []);
-          const total = pool.length || 1;
-          const stageKeys = [
-            { key: 'new', label: 'Mới tiếp nhận', color: '#64748B' },
-            { key: 'interview', label: 'Phỏng vấn', color: '#2563EB' },
-            { key: 'offer', label: 'Đề xuất (Offer)', color: '#7C3AED' },
-            { key: 'hired', label: 'Đã tuyển', color: '#10B981' },
-            { key: 'rejected', label: 'Chưa phù hợp', color: '#EF4444' },
-          ];
-          const stageCounts = stageKeys.map(s => ({
-            ...s,
-            count: pool.filter(c => String(c.stage || 'new').toLowerCase() === s.key).length,
-          }));
-          const circumference = 2 * Math.PI * 34;
-          let offsetAcc = 0;
-          const donutSegments = stageCounts.filter(s => s.count > 0).map(s => {
-            const len = (s.count / total) * circumference;
-            const seg = `<circle cx="44" cy="44" r="34" fill="none" stroke="${s.color}" stroke-width="11" stroke-dasharray="${len.toFixed(1)} ${(circumference - len).toFixed(1)}" stroke-dashoffset="${(-offsetAcc).toFixed(1)}" transform="rotate(-90 44 44)" />`;
-            offsetAcc += len;
-            return seg;
-          }).join('');
-
-          const scored = pool.filter(c => c.ai_fit_score !== null && c.ai_fit_score !== undefined && c.ai_fit_score !== '');
-          const fitHigh = scored.filter(c => Number(c.ai_fit_score) >= 75).length;
-          const fitMid = scored.filter(c => Number(c.ai_fit_score) >= 55 && Number(c.ai_fit_score) < 75).length;
-          const fitLow = scored.filter(c => Number(c.ai_fit_score) < 55).length;
-          const fitNone = pool.length - scored.length;
-          const fitBars = [
-            { label: 'Phù hợp (≥75%)', count: fitHigh, color: '#10B981' },
-            { label: 'Cân nhắc (55–74%)', count: fitMid, color: '#F59E0B' },
-            { label: 'Chưa đạt (<55%)', count: fitLow, color: '#EF4444' },
-            { label: 'Chưa chấm AI', count: fitNone, color: '#CBD5E1' },
-          ];
-
-          const mailedCount = pool.filter(c => String(c.email_status || '').toLowerCase() === 'sent').length;
-          const avgAi = scored.length ? Math.round(scored.reduce((s, c) => s + Number(c.ai_fit_score || 0), 0) / scored.length) : 0;
-          const progressRows = [
-            { label: 'Đã chấm điểm AI', val: scored.length, pct: Math.round((scored.length / total) * 100), color: '#EE4D2D' },
-            { label: 'Đã gửi Auto-Mail', val: mailedCount, pct: Math.round((mailedCount / total) * 100), color: '#2563EB' },
-            { label: 'Điểm AI trung bình', val: `${avgAi}/100`, pct: avgAi, color: avgAi >= 70 ? '#10B981' : avgAi >= 50 ? '#F59E0B' : '#EF4444' },
-          ];
-
-          return `
-            <div class="rc-charts-grid">
-              <div class="rc-chart-card">
-                <div class="rc-chart-title"><span>Tỉ lệ trạng thái CV</span><span style="color:#0F172A;font-variant-numeric:tabular-nums;">${pool.length} hồ sơ</span></div>
-                <div style="display:flex;align-items:center;gap:14px;">
-                  <svg width="88" height="88" viewBox="0 0 88 88" style="flex-shrink:0;">
-                    <circle cx="44" cy="44" r="34" fill="none" stroke="#F1F5F9" stroke-width="11" />
-                    ${donutSegments}
-                    <text x="44" y="42" text-anchor="middle" font-size="14" font-weight="800" fill="#0F172A">${pool.length}</text>
-                    <text x="44" y="55" text-anchor="middle" font-size="9" font-weight="600" fill="#64748B">CV</text>
-                  </svg>
-                  <div style="display:grid;gap:4px;flex:1;min-width:0;">
-                    ${stageCounts.map(s => `
-                      <div style="display:flex;align-items:center;justify-content:space-between;font-size:11.5px;color:#334155;">
-                        <span style="display:inline-flex;align-items:center;gap:6px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"><span style="width:8px;height:8px;border-radius:50%;background:${s.color};flex-shrink:0;"></span>${esc(s.label)}</span>
-                        <span style="font-weight:700;color:#0F172A;font-variant-numeric:tabular-nums;">${s.count} (${Math.round((s.count / total) * 100)}%)</span>
-                      </div>
-                    `).join('')}
-                  </div>
-                </div>
-              </div>
-
-              <div class="rc-chart-card">
-                <div class="rc-chart-title"><span>Phân bố điểm AI</span><span style="color:#64748B;font-variant-numeric:tabular-nums;">${scored.length}/${pool.length} đã chấm</span></div>
-                <div style="display:grid;gap:8px;">
-                  ${fitBars.map(b => {
-                    const pct = Math.round((b.count / total) * 100);
-                    return `
-                      <div>
-                        <div style="display:flex;justify-content:space-between;font-size:11.5px;margin-bottom:3px;color:#334155;">
-                          <span>${esc(b.label)}</span>
-                          <span style="font-weight:700;color:#0F172A;font-variant-numeric:tabular-nums;">${b.count} · ${pct}%</span>
-                        </div>
-                        <div style="height:7px;border-radius:999px;background:#F1F5F9;overflow:hidden;">
-                          <div style="width:${pct}%;height:100%;border-radius:999px;background:${b.color};transition:width .25s ease;"></div>
-                        </div>
-                      </div>
-                    `;
-                  }).join('')}
-                </div>
-              </div>
-
-              <div class="rc-chart-card">
-                <div class="rc-chart-title"><span>Tiến độ xử lý tự động</span><span style="color:#EE4D2D;font-weight:700;">Live</span></div>
-                <div style="display:grid;gap:11px;">
-                  ${progressRows.map(p => `
-                    <div>
-                      <div style="display:flex;justify-content:space-between;font-size:11.5px;margin-bottom:4px;color:#334155;">
-                        <span>${esc(p.label)}</span>
-                        <span style="font-weight:700;color:#0F172A;font-variant-numeric:tabular-nums;">${p.val} (${p.pct}%)</span>
-                      </div>
-                      <div style="height:8px;border-radius:999px;background:#F1F5F9;overflow:hidden;">
-                        <div style="width:${Math.min(100, Math.max(0, p.pct))}%;height:100%;border-radius:999px;background:${p.color};transition:width .25s ease;"></div>
-                      </div>
-                    </div>
-                  `).join('')}
-                </div>
-              </div>
-            </div>
-          `;
-        })()}
         <div class="recruit-table-wrap">
           <div style="overflow-x:auto;">
             <table class="recruit-grid-table">
