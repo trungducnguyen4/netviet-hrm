@@ -406,7 +406,138 @@ export async function render(el, me) {
           </div>
         </div>
       </div>
+
+      <!-- INTERACTIVE RAG CONFIG & KNOWLEDGE DOCUMENTS PANEL -->
+      <div class="card" style="padding:16px;margin-top:16px;border:1px solid #E2E8F0;border-radius:12px;background:#fff;">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:14px;">
+          <div>
+            <div style="font-size:15px;font-weight:700;color:#0F172A;">Cấu hình RAG &amp; Tài liệu tri thức</div>
+            <div style="font-size:12.5px;color:#64748B;">Bật/tắt các thành phần pipeline và quản lý nguồn tài liệu AI được phép truy xuất.</div>
+          </div>
+          <span style="font-size:11px;font-weight:700;color:#047857;background:#D1FAE5;padding:3px 10px;border-radius:999px;">Lưu tự động (UI Config)</span>
+        </div>
+
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:10px;margin-bottom:18px;" id="rag-module-toggles"></div>
+
+        <div style="border-top:1px solid #F1F5F9;padding-top:14px;">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:10px;">
+            <span style="font-size:13px;font-weight:700;color:#0F172A;">Danh sách tài liệu đã nạp</span>
+            <form id="rag-add-doc-form" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+              <input id="rag-doc-title" class="input" type="text" placeholder="Tên tài liệu (VD: Quy chế lương 2026)" style="height:32px;width:230px;font-size:12.5px;" required />
+              <select id="rag-doc-type" class="input" style="height:32px;width:110px;font-size:12.5px;">
+                <option value="PDF">PDF</option>
+                <option value="Markdown">Markdown</option>
+                <option value="SQL">SQL</option>
+                <option value="Web">Web</option>
+              </select>
+              <button type="submit" class="btn-primary btn-sm" style="height:32px;">+ Thêm tài liệu</button>
+            </form>
+          </div>
+          <div id="rag-docs-list" style="display:grid;gap:8px;"></div>
+        </div>
+      </div>
     `;
+
+    const STORAGE_KEY_MODULES = 'nv_rag_modules_cfg_v1';
+    const STORAGE_KEY_DOCS = 'nv_rag_docs_cfg_v1';
+    const defaultModules = [
+      { id: 'pdf_ocr', label: 'PDF.js + Tesseract OCR', desc: 'Đọc PDF scan & hình ảnh CV', enabled: true },
+      { id: 'cf_markdown', label: 'CF AI.toMarkdown()', desc: 'Chuyển PDF CV sang Markdown miễn phí', enabled: true },
+      { id: 'sql_rbac', label: 'D1 SQL (RBAC)', desc: 'Truy vấn dữ liệu nhân sự theo quyền', enabled: true },
+      { id: 'hybrid_search', label: 'Hybrid Search (BGE + BM25)', desc: 'Kết hợp ngữ nghĩa & từ khóa chính xác', enabled: true },
+      { id: 'guardrails', label: 'Guardrails AI', desc: 'Chống ảo giác & lọc dữ liệu nhạy cảm', enabled: true },
+    ];
+    const defaultDocs = [
+      { id: 'doc-1', title: 'Nội quy lao động NetViet', type: 'PDF', enabled: true },
+      { id: 'doc-2', title: 'Quy chế chấm công & đi trễ (miễn 2 lần)', type: 'Markdown', enabled: true },
+      { id: 'doc-3', title: 'Chính sách nghỉ phép năm & OT', type: 'PDF', enabled: true },
+      { id: 'doc-4', title: 'Bảng vị trí tuyển dụng & JD (job_openings)', type: 'SQL', enabled: true },
+    ];
+    let modules = defaultModules;
+    let docs = defaultDocs;
+    try { const s = JSON.parse(localStorage.getItem(STORAGE_KEY_MODULES) || 'null'); if (Array.isArray(s) && s.length) modules = s; } catch (_) {}
+    try { const d = JSON.parse(localStorage.getItem(STORAGE_KEY_DOCS) || 'null'); if (Array.isArray(d)) docs = d; } catch (_) {}
+
+    const saveModules = () => { try { localStorage.setItem(STORAGE_KEY_MODULES, JSON.stringify(modules)); } catch (_) {} };
+    const saveDocs = () => { try { localStorage.setItem(STORAGE_KEY_DOCS, JSON.stringify(docs)); } catch (_) {} };
+
+    const modWrap = el.querySelector('#rag-module-toggles');
+    const renderModules = () => {
+      if (!modWrap) return;
+      modWrap.innerHTML = modules.map(m => `
+        <label style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 12px;border:1px solid ${m.enabled ? '#BFDBFE' : '#E2E8F0'};background:${m.enabled ? '#F8FAFC' : '#fff'};border-radius:10px;cursor:pointer;">
+          <div style="min-width:0;">
+            <div style="font-size:12.5px;font-weight:700;color:#0F172A;">${esc(m.label)}</div>
+            <div style="font-size:11.5px;color:#64748B;">${esc(m.desc)}</div>
+          </div>
+          <input type="checkbox" class="rag-mod-switch" data-id="${esc(m.id)}" ${m.enabled ? 'checked' : ''} style="width:16px;height:16px;accent-color:#EE4D2D;cursor:pointer;" />
+        </label>
+      `).join('');
+      modWrap.querySelectorAll('.rag-mod-switch').forEach(chk => {
+        chk.addEventListener('change', () => {
+          const item = modules.find(x => x.id === chk.dataset.id);
+          if (item) {
+            item.enabled = chk.checked;
+            saveModules();
+            toast(`${item.enabled ? 'Đã bật' : 'Đã tắt'} ${item.label}`, 'success');
+            renderModules();
+          }
+        });
+      });
+    };
+
+    const docsWrap = el.querySelector('#rag-docs-list');
+    const renderDocs = () => {
+      if (!docsWrap) return;
+      if (!docs.length) {
+        docsWrap.innerHTML = '<div style="font-size:12.5px;color:#94A3B8;padding:10px 0;">Chưa có tài liệu nào. Hãy thêm tài liệu ở trên.</div>';
+        return;
+      }
+      docsWrap.innerHTML = docs.map(d => `
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:9px 12px;border:1px solid #E2E8F0;border-radius:9px;background:${d.enabled ? '#fff' : '#F8FAFC'};opacity:${d.enabled ? '1' : '0.65'};">
+          <div style="display:flex;align-items:center;gap:8px;min-width:0;">
+            <input type="checkbox" class="rag-doc-switch" data-id="${esc(d.id)}" ${d.enabled ? 'checked' : ''} style="width:15px;height:15px;accent-color:#EE4D2D;cursor:pointer;" />
+            <span style="font-size:13px;font-weight:600;color:#0F172A;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(d.title)}</span>
+            <span style="font-size:10.5px;font-weight:700;padding:1px 7px;border-radius:999px;background:#F1F5F9;color:#475569;">${esc(d.type)}</span>
+          </div>
+          <button type="button" class="btn-secondary btn-sm rag-doc-del" data-id="${esc(d.id)}" style="height:26px;padding:0 8px;color:#DC2626;font-size:11.5px;">Xóa</button>
+        </div>
+      `).join('');
+      docsWrap.querySelectorAll('.rag-doc-switch').forEach(chk => {
+        chk.addEventListener('change', () => {
+          const doc = docs.find(x => x.id === chk.dataset.id);
+          if (doc) {
+            doc.enabled = chk.checked;
+            saveDocs();
+            renderDocs();
+          }
+        });
+      });
+      docsWrap.querySelectorAll('.rag-doc-del').forEach(btn => {
+        btn.addEventListener('click', () => {
+          docs = docs.filter(x => x.id !== btn.dataset.id);
+          saveDocs();
+          toast('Đã xóa tài liệu khỏi danh sách RAG', 'success');
+          renderDocs();
+        });
+      });
+    };
+
+    renderModules();
+    renderDocs();
+
+    el.querySelector('#rag-add-doc-form')?.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const titleEl = el.querySelector('#rag-doc-title');
+      const typeEl = el.querySelector('#rag-doc-type');
+      const title = String(titleEl?.value || '').trim();
+      if (!title) return;
+      docs.unshift({ id: `doc-${Date.now()}`, title, type: String(typeEl?.value || 'PDF'), enabled: true });
+      saveDocs();
+      if (titleEl) titleEl.value = '';
+      toast(`Đã thêm "${title}" vào nguồn RAG`, 'success');
+      renderDocs();
+    });
 
     el.querySelector('#btn-rag-toggle-filter')?.addEventListener('click', () => {
       onlyActive = !onlyActive;
