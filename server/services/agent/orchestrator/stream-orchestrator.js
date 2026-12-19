@@ -9,7 +9,7 @@ import { chatCompletionStream, streamPacedText, estimateTokens, maskPII } from '
 import { hybridSearch } from '../../rag.service.js';
 import { logAiInteraction } from './telemetry-logger.js';
 import { resolveUserPersona } from '../personas/persona-resolver.js';
-import { buildPersonaSystemPrompt } from '../personas/index.js';
+import { buildPersonaSystemPrompt, isOutOfScopeQuery, OUT_OF_SCOPE_REFUSAL } from '../personas/index.js';
 import { getToolsForPersona } from '../tools/tool-registry.js';
 import { executeTool, verifyToolAuthorization } from '../tools/tools.executor.js';
 import { executeDeepEmployeeLookup } from '../directory/directory-lookup.service.js';
@@ -63,6 +63,15 @@ export async function runCopilotTurnStream(env, {
 
   const userPersona = resolveUserPersona(me);
   const isPrivileged = me.role === 'admin' || userPersona === 'director' || userPersona === 'hr' || (me.department && /HCNS|Hành chính|Giám đốc/i.test(me.department));
+
+  if (isOutOfScopeQuery(query)) {
+    await onEvent('status', { message: 'Đang phản hồi...' });
+    for await (const chunk of streamPacedText(OUT_OF_SCOPE_REFUSAL, 12)) {
+      await onEvent('delta', { text: chunk });
+    }
+    await onEvent('done', { provider: 'scope-guardrail', model: 'deterministic-scope-shield' });
+    return;
+  }
 
   if (isAskingOtherSalary && !isPrivileged) {
     const targetName = targetSalaryName;
