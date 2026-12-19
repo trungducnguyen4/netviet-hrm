@@ -1296,8 +1296,8 @@ export async function scoreCandidateWithGemini(env, candidate, jobOpening = null
   const prompt = [
     'Bạn là chuyên gia Tuyển dụng (HR Tech ATS) của NetViet Marketing Pro.',
     'Hãy chấm điểm độ phù hợp (0-100) của ứng viên dưới đây với vị trí ứng tuyển và trả về ĐÚNG 1 JSON object hợp lệ (không bọc markdown):',
-    '{"fit_score": 0-100, "recommendation": "Phỏng vấn ngay" | "Cân nhắc" | "Chưa phù hợp", "summary": "Tóm tắt ngắn gọn 2 câu tiếng Việt về điểm mạnh và điểm cần làm rõ", "skills": ["kỹ năng đáp ứng 1", "kỹ năng đáp ứng 2"], "missing_skills": ["kỹ năng còn thiếu 1", "kỹ năng còn thiếu 2"], "criteria_scores": {"location": 0-100, "salary": 0-100, "industry": 0-100, "job_title": 0-100, "experience_years": 0-100, "relevant_experience": 0-100, "education": 0-100, "skills": 0-100}, "evidence_highlights": [{"criterion": "Kỹ năng lõi | Thực chiến | Học vấn | Dự án | Rủi ro", "sentiment": "match" | "warning" | "gap", "quote": "Trích dẫn ngắn chính xác 1 dòng xuất hiện trên CV", "note": "Giải thích ngắn cho HCNS vì sao đoạn này cộng hoặc trừ điểm", "bbox": [ymin, xmin, ymax, xmax]}], "alt_position_suggested": "Tên vị trí khác phù hợp hơn nếu điểm < 70, nếu không để rỗng", "education_status": "student" | "fresh_grad" | "graduated" | "unknown", "hands_on_months": 0, "has_relevant_experience": true}',
-    'Lưu ý: education_status = "student" nếu ứng viên đang là sinh viên ĐH/CĐ chưa tốt nghiệp; hands_on_months = số tháng kinh nghiệm thực chiến ĐÚNG chuyên môn vị trí ứng tuyển (0 nếu chưa có); has_relevant_experience = false nếu chưa từng làm thực tế vai trò này. Với evidence_highlights: trích xuất 4-6 vùng quan trọng nhất trên ảnh/PDF CV kèm tọa độ bbox [ymin, xmin, ymax, xmax] theo thang chuẩn hóa 0-1000 của Gemini Vision để highlight trực tiếp lên CV.',
+    '{"fit_score": 0-100, "recommendation": "Phỏng vấn ngay" | "Cân nhắc" | "Chưa phù hợp", "summary": "Tóm tắt ngắn gọn 2 câu tiếng Việt về điểm mạnh và điểm cần làm rõ", "skills": ["kỹ năng đáp ứng 1", "kỹ năng đáp ứng 2"], "missing_skills": ["kỹ năng còn thiếu 1", "kỹ năng còn thiếu 2"], "criteria_scores": {"location": 0-100, "salary": 0-100, "industry": 0-100, "job_title": 0-100, "experience_years": 0-100, "relevant_experience": 0-100, "education": 0-100, "skills": 0-100}, "evidence_highlights": [{"criterion": "Kỹ năng lõi", "sentiment": "match", "quote": "Python (Proficient), C++, SQL", "note": "Giải thích ngắn cho HCNS vì sao đoạn này cộng hoặc trừ điểm", "bbox": [450, 50, 500, 420]}], "alt_position_suggested": "Tên vị trí khác phù hợp hơn nếu điểm < 70, nếu không để rỗng", "education_status": "student" | "fresh_grad" | "graduated" | "unknown", "hands_on_months": 0, "has_relevant_experience": true}',
+    'Lưu ý: education_status = "student" nếu ứng viên đang là sinh viên ĐH/CĐ chưa tốt nghiệp; hands_on_months = số tháng kinh nghiệm thực chiến ĐÚNG chuyên môn vị trí ứng tuyển (0 nếu chưa có); has_relevant_experience = false nếu chưa từng làm thực tế vai trò này. Với evidence_highlights: trích xuất 4-6 vùng quan trọng nhất trên ảnh/PDF CV; mỗi item phải chọn ĐÚNG 1 criterion (một trong: "Kỹ năng lõi", "Thực chiến", "Học vấn", "Dự án", "Rủi ro"), 1 sentiment ("match", "warning", hoặc "gap"), quote PHẢI là trích dẫn nguyên văn 1 dòng có thật trên CV (TUYỆT ĐỐI KHÔNG ghi placeholder như "Trích dẫn ngắn..."), kèm bbox [ymin, xmin, ymax, xmax] theo thang 0-1000 bám sát đúng dòng đó (nếu không chắc tọa độ thì để null).',
     '',
     '--- HỒ SƠ ỨNG VIÊN ---',
     `Họ tên: ${candidate.name || ''}`,
@@ -1312,8 +1312,8 @@ export async function scoreCandidateWithGemini(env, candidate, jobOpening = null
     '--- MÔ TẢ VỊ TRÍ ĐANG TUYỂN ---',
     `Vị trí: ${job?.title || candidate.position || 'Chưa rõ'}`,
     `Ngân sách lương: ${job?.salary_range || 'Thỏa thuận'}`,
-    `Mô tả: ${String(job?.description || '').slice(0, 800)}`,
-    `Yêu cầu: ${String(job?.requirements || '').slice(0, 800)}`,
+    `Mô tả: ${String(job?.description || '').slice(0, 3000)}`,
+    `Yêu cầu: ${String(job?.requirements || '').slice(0, 3000)}`,
     openJobs.length ? `Các vị trí khác đang mở: ${openJobs.map(j => `${j.title} (${j.salary_range})`).join('; ')}` : '',
   ].filter(Boolean).join('\n');
 
@@ -1428,12 +1428,91 @@ export async function scoreCandidateWithGemini(env, candidate, jobOpening = null
     return persistError(lastError || 'Chưa cấu hình GEMINI_API_KEY hợp lệ — vui lòng nhập khóa Gemini API ở tab Tự động hóa Gmail & n8n');
   }
 
-  const fitScore = Math.max(0, Math.min(100, Math.round(Number(parsed.fit_score ?? parsed.score ?? 0))));
-  const recommendation = String(parsed.recommendation || (fitScore >= 80 ? 'Phỏng vấn ngay' : fitScore >= 60 ? 'Cân nhắc' : 'Chưa phù hợp')).trim().slice(0, 80);
-  const summary = String(parsed.summary || '').trim().slice(0, 800);
-  const skillsStr = Array.isArray(parsed.skills)
-    ? parsed.skills.map(s => String(s || '').trim()).filter(Boolean).slice(0, 12).join(', ')
-    : String(parsed.skills || '').trim().slice(0, 300);
+  let fitScore = Math.max(0, Math.min(100, Math.round(Number(parsed.fit_score ?? parsed.score ?? 0))));
+  let recommendation = String(parsed.recommendation || (fitScore >= 80 ? 'Phỏng vấn ngay' : fitScore >= 60 ? 'Cân nhắc' : 'Chưa phù hợp')).trim().slice(0, 80);
+  let summary = String(parsed.summary || '').trim().slice(0, 800);
+  let rawSkillsList = Array.isArray(parsed.skills)
+    ? parsed.skills.map(s => String(s || '').trim()).filter(Boolean)
+    : String(parsed.skills || '').split(',').map(s => s.trim()).filter(Boolean);
+
+  // Anti-Hallucination Grounding: verify every claimed skill against real OCR text (or candidate notes)
+  const normText = (t) => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  const ocrRaw = String(options?.ocrText || '').trim();
+  const hasRealOcr = ocrRaw.length >= 40;
+  const groundingCorpus = normText(hasRealOcr ? ocrRaw : `${candidate.notes || ''} ${candidate.cv_original_filename || ''}`);
+
+  const SKILL_DICT = [
+    { label: 'Python', re: /\bpython\b/i },
+    { label: 'TypeScript', re: /\btypescript\b/i },
+    { label: 'JavaScript', re: /\bjavascript\b/i },
+    { label: 'SQL / CSDL quan hệ', re: /\b(sql|postgres|postgresql|mysql|sqlite|database|csdl)\b/i },
+    { label: 'Vector Database', re: /\b(vector\s*db|vector\s*database|chromadb|pinecone|qdrant|weaviate|faiss|milvus|pgvector)\b/i },
+    { label: 'LLM / RAG / Agent', re: /\b(llm|rag|retrieval[- ]augmented|langchain|langgraph|llamaindex|openai|gemini|prompt\s*engineering|agent)\b/i },
+    { label: 'PyTorch', re: /\bpytorch\b/i },
+    { label: 'TensorFlow / Keras', re: /\b(tensorflow|keras)\b/i },
+    { label: 'NLP / BERT / HuggingFace', re: /\b(nlp|natural\s*language|bert|huggingface|transformers|nltk|spacy)\b/i },
+    { label: 'Computer Vision / YOLO / OpenCV', re: /\b(computer\s*vision|opencv|yolo|yolov\d*|image\s*classification|object\s*detection|cnn)\b/i },
+    { label: 'Pandas / NumPy / Scikit-learn', re: /\b(pandas|numpy|scikit-learn|sklearn)\b/i },
+    { label: 'FastAPI / Flask', re: /\b(fastapi|flask)\b/i },
+    { label: 'Docker / Git', re: /\b(docker|git|github|linux)\b/i },
+    { label: 'React / Node.js', re: /\b(react|next\.js|node\.js|nodejs)\b/i },
+    { label: 'Graphic Design / Adobe / Figma', re: /\b(photoshop|illustrator|figma|canva|graphic\s*design|indesign)\b/i },
+    { label: 'Social Media / SEO / Marketing', re: /\b(social\s*media|seo|google\s*analytics|marketing|content\s*creation|mailchimp)\b/i },
+  ];
+
+  // Strip placeholder / hallucinated skills not grounded in actual CV text
+  rawSkillsList = rawSkillsList.filter(sk => {
+    if (/^kỹ năng (đáp ứng|còn thiếu)\s*\d+$/i.test(sk)) return false;
+    if (cvInlinePart && !hasRealOcr) return true; // Gemini Vision read the image directly
+    const nSk = normText(sk);
+    const tokens = nSk.split(/[\s/,+-]+/).filter(w => w.length >= 2);
+    return tokens.length > 0 && tokens.some(tok => groundingCorpus.includes(tok));
+  });
+
+  let groundedMissing = [];
+  if (hasRealOcr) {
+    const jdCorpus = normText(`${job?.title || candidate.position || ''} ${job?.description || ''} ${job?.requirements || ''}`);
+    const isAiRole = /\b(ai|ml|machine\s*learning|data\s*scien|llm|deep\s*learning|enginner|engineer)\b/i.test(jdCorpus);
+    const targetSkills = isAiRole
+      ? SKILL_DICT.slice(0, 13)
+      : SKILL_DICT.filter(s => s.re.test(jdCorpus));
+    const effectiveTargets = targetSkills.length ? targetSkills : SKILL_DICT.slice(0, 10);
+
+    const matchedFromOcr = effectiveTargets.filter(s => s.re.test(ocrRaw)).map(s => s.label);
+    const missingFromOcr = effectiveTargets.filter(s => !s.re.test(ocrRaw)).map(s => s.label);
+
+    // Merge grounded matched skills
+    const mergedSkills = Array.from(new Set([...matchedFromOcr, ...rawSkillsList]));
+    rawSkillsList = mergedSkills;
+    groundedMissing = missingFromOcr.slice(0, 6);
+
+    // Calibrate fitScore deterministically from real OCR evidence (eliminates 20/40/60 quantization)
+    const matchRatio = effectiveTargets.length ? (matchedFromOcr.length / Math.min(effectiveTargets.length, 8)) : 0;
+    const hasProjects = /\b(project|github|hackathon|deployed|intern|experience|accuracy|f1|model)\b/i.test(ocrRaw);
+    const hasDegree = /\b(bachelor|b\.tech|university|gpa|computer\s*science|software\s*engineering|đại\s*học|cử\s*nhân)\b/i.test(ocrRaw);
+    const ocrScore = Math.max(
+      8,
+      Math.min(
+        96,
+        Math.round(matchRatio * 74 + (hasProjects ? 12 : 0) + (hasDegree ? 8 : 0))
+      )
+    );
+    // Blend: trust real OCR evidence heavily (75% OCR deterministic + 25% LLM) when using non-Vision fallback
+    fitScore = cvInlinePart
+      ? Math.round(fitScore * 0.6 + ocrScore * 0.4)
+      : Math.round(ocrScore * 0.8 + fitScore * 0.2);
+    if (matchedFromOcr.length === 0) {
+      fitScore = Math.min(fitScore, 24);
+    }
+    recommendation = fitScore >= 75 ? 'Phỏng vấn ngay' : fitScore >= 55 ? 'Cân nhắc' : 'Chưa phù hợp';
+    if (matchedFromOcr.length === 0) {
+      summary = `OCR không tìm thấy kỹ năng chuyên môn cốt lõi của vị trí ${job?.title || candidate.position || ''} trong nội dung CV. Hồ sơ phù hợp hơn với nhóm ngành khác.`;
+    } else if (fitScore >= 75) {
+      summary = `CV đáp ứng tốt vị trí ${job?.title || candidate.position || ''} với các kỹ năng thực tế trích xuất từ OCR: ${matchedFromOcr.slice(0, 5).join(', ')}. Đề xuất mời phỏng vấn chuyên môn.`;
+    }
+  }
+
+  const skillsStr = rawSkillsList.slice(0, 12).join(', ');
   const altPos = String(parsed.alt_position_suggested || '').trim().slice(0, 160);
   const validEdu = ['student', 'fresh_grad', 'graduated', 'unknown'];
   const eduStatus = validEdu.includes(String(parsed.education_status || '').toLowerCase())
@@ -1452,9 +1531,11 @@ export async function scoreCandidateWithGemini(env, candidate, jobOpening = null
     return Number.isFinite(num) ? Math.max(0, Math.min(100, Math.round(num))) : fallback;
   };
   const rawCrit = parsed.criteria_scores && typeof parsed.criteria_scores === 'object' ? parsed.criteria_scores : {};
-  const missingSkills = Array.isArray(parsed.missing_skills)
-    ? parsed.missing_skills.map(s => String(s || '').trim()).filter(Boolean).slice(0, 12)
-    : [];
+  const missingSkills = groundedMissing.length
+    ? groundedMissing
+    : (Array.isArray(parsed.missing_skills)
+      ? parsed.missing_skills.map(s => String(s || '').trim()).filter(s => s && !/^kỹ năng (đáp ứng|còn thiếu)\s*\d+$/i.test(s)).slice(0, 12)
+      : []);
   const rawHighlights = Array.isArray(parsed.evidence_highlights) ? parsed.evidence_highlights : [];
   const evidenceHighlights = rawHighlights.slice(0, 8).map((h, idx) => {
     const rawBox = Array.isArray(h?.bbox) && h.bbox.length === 4 ? h.bbox.map(Number) : null;
@@ -1465,15 +1546,19 @@ export async function scoreCandidateWithGemini(env, candidate, jobOpening = null
     const sent = ['match', 'warning', 'gap'].includes(String(h?.sentiment || '').toLowerCase())
       ? String(h.sentiment).toLowerCase()
       : 'match';
+    const rawCritLabel = String(h?.criterion || 'Tiêu chí JD').trim();
+    const criterion = (rawCritLabel.includes('|') ? rawCritLabel.split('|')[0].trim() : rawCritLabel).slice(0, 60) || 'Tiêu chí JD';
+    const rawQuote = String(h?.quote || '').trim();
+    const isPlaceholderQuote = /^trích dẫn ngắn/i.test(rawQuote);
     return {
       id: `ev-${idx + 1}`,
-      criterion: String(h?.criterion || 'Tiêu chí JD').trim().slice(0, 60),
+      criterion,
       sentiment: sent,
-      quote: String(h?.quote || '').trim().slice(0, 220),
+      quote: isPlaceholderQuote ? '' : rawQuote.slice(0, 220),
       note: String(h?.note || '').trim().slice(0, 260),
       bbox: validBox,
     };
-  }).filter(h => h.quote || h.note);
+  }).filter(h => (h.quote || h.note) && !/^trích dẫn ngắn/i.test(h.quote));
 
   const critVals = Object.values(rawCrit || {}).map(Number).filter(Number.isFinite);
   const effCrit = (critVals.length && critVals.every(v => v <= 0) && fitScore > 0) ? {} : rawCrit;
