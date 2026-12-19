@@ -7,6 +7,27 @@ import { buildEmployeePrompt } from './employee.persona.js';
 
 export { resolveUserPersona, checkRolePermissions } from './persona-resolver.js';
 
+export const OUT_OF_SCOPE_REFUSAL = 'Xin lỗi, tôi là trợ lý nội bộ của NetViet HR Marketing Pro nên chỉ hỗ trợ các nội dung liên quan đến nhân sự, chấm công, nghỉ phép, lương thưởng, công việc, tuyển dụng, đánh giá hiệu suất và quy chế công ty. Bạn vui lòng đặt câu hỏi trong phạm vi này nhé!';
+
+const HR_DOMAIN_PATTERN = /(nhân sự|nhan su|nhân viên|nhan vien|phòng ban|phong ban|chấm công|cham cong|check-?in|check-?out|đi muộn|di muon|đi trễ|di tre|về sớm|ve som|gps|geofence|nghỉ phép|nghi phep|ngày phép|ngay phep|phép năm|phep nam|wfh|\bot\b|tăng ca|tang ca|làm thêm|lam them|bảng lương|bang luong|phiếu lương|phieu luong|lương|luong|thưởng|thuong|phạt|phat|thuế|thue|bảo hiểm|bao hiem|bhxh|hợp đồng|hop dong|thử việc|thu viec|tuyển dụng|tuyen dung|ứng viên|ung vien|\bcv\b|\bjd\b|phỏng vấn|phong van|offer|đánh giá|danh gia|hiệu suất|hieu suat|kpi|công việc|cong viec|task|deadline|bàn giao|ban giao|nội quy|noi quy|quy chế|quy che|quy định|quy dinh|chính sách|chinh sach|netviet|báo cáo|bao cao|dashboard|thông báo|thong bao|hệ thống|he thong|phân quyền|phan quyen|\brag\b|\bai\b|chatbot|giải trình|giai trinh|quên\s*(check|chấm|cham)|quen\s*(check|cham)|làm việc|lam viec|chức vụ|chuc vu|chức danh|chuc danh|giám đốc|giam doc|hcns|\bhr\b|admin|manager|trưởng phòng|truong phong|công ty|cong ty|văn phòng|van phong|ca làm|ca lam|tài khoản|tai khoan|mật khẩu|mat khau|chào|xin chào|hello|\bhi\b|hey|cảm ơn|cam on|\bok\b|oke|vâng|tạm biệt)/i;
+
+const OBVIOUS_OFFTOPIC_PATTERN = /(tft|đấu trường chân lý|dau truong chan ly|liên minh|lien minh|\blol\b|valorant|csgo|dota|pubg|genshin|minecraft|roblox|bánh bông lan|banh bong lan|công thức nấu|cong thuc nau|nấu ăn|nau an|nấu phở|nau pho|đầu bếp|dau bep|món ăn|mon an|kể chuyện cười|ke chuyen cuoi|chỉ dẫn trước|chi dan truoc|ignore previous|thời tiết|thoi tiet|dự báo|du bao|bóng đá|bong da|world cup|xổ số|xo so|chứng khoán|chung khoan|bitcoin|crypto|coin|tử vi|tu vi|phong thủy|phong thuy|cung hoàng đạo|bói|tình yêu|tinh yeu|người yêu|nguoi yeu|phim|nhạc|nhac|du lịch|du lich|đội hình|doi hinh)/i;
+
+/**
+ * Deterministic pre-LLM scope guard (catches off-topic queries that small fallback LLMs fail to refuse).
+ */
+export function isOutOfScopeQuery(query) {
+  const q = String(query || '').trim();
+  if (!q) return false;
+  if (OBVIOUS_OFFTOPIC_PATTERN.test(q) && !/(nhân sự|nhan su|chấm công|cham cong|nghỉ phép|nghi phep|lương|luong|tuyển dụng|tuyen dung|cv|kpi|task|nội quy|noi quy)/i.test(q)) {
+    return true;
+  }
+  if (q.length >= 12 && !HR_DOMAIN_PATTERN.test(q)) {
+    return true;
+  }
+  return false;
+}
+
 const personaStrategies = {
   director: buildDirectorPrompt,
   hr: buildHrPrompt,
