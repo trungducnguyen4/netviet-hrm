@@ -68,6 +68,50 @@ function monthRange(month, year) {
 }
 
 /**
+ * Tiêu chí quan trọng do Sếp tổng / BGĐ chốt điểm cuối (AI chỉ gợi ý điểm tham khảo).
+ * Các tiêu chí còn lại được tự động tính từ dữ liệu Chấm công, Task/Deadline & OT.
+ */
+export const BOSS_REVIEW_CRITERIA = ['HS02', 'HS04', 'HS05', 'SK01', 'SK02', 'SK03', 'SK04'];
+
+const CRITERION_MAX = {
+  HS01: 15, HS02: 10, HS03: 10, HS04: 10, HS05: 10, HS06: 5,
+  VH01: 7, VH02: 6, VH03: 6, VH04: 6,
+  SK01: 5, SK02: 4, SK03: 3, SK04: 3,
+};
+
+/**
+ * Merges Boss/Director manual overrides on top of AI-suggested scores and
+ * recalculates group1, group2, group3, total, and rating cleanly.
+ */
+export function applyBossOverrides(scores = {}, overrides = {}) {
+  const merged = { ...scores };
+  const applied = {};
+  for (const code of BOSS_REVIEW_CRITERIA) {
+    const raw = overrides?.[code];
+    if (raw === undefined || raw === null || raw === '') continue;
+    const num = Number(raw);
+    if (!Number.isFinite(num)) continue;
+    const clamped = clamp(round1(num), 0, CRITERION_MAX[code] ?? 10);
+    merged[code] = clamped;
+    applied[code] = clamped;
+  }
+  const group1 = round1((merged.HS01 || 0) + (merged.HS02 || 0) + (merged.HS03 || 0) + (merged.HS04 || 0) + (merged.HS05 || 0) + (merged.HS06 || 0));
+  const group2 = round1((merged.VH01 || 0) + (merged.VH02 || 0) + (merged.VH03 || 0) + (merged.VH04 || 0));
+  const group3 = round1((merged.SK01 || 0) + (merged.SK02 || 0) + (merged.SK03 || 0) + (merged.SK04 || 0));
+  const total = round1(group1 + group2 + group3);
+  const ratingObj = ratingFor(total);
+  const rating = typeof ratingObj === 'string' ? ratingObj : (ratingObj?.label || 'Đạt');
+  return {
+    scores: merged,
+    group_scores: { group1, group2, group3 },
+    total_score: total,
+    rating,
+    boss_overrides: applied,
+    boss_review_criteria: BOSS_REVIEW_CRITERIA,
+  };
+}
+
+/**
  * Pure scoring function that converts raw monthly operational signals into
  * NetViet's exact 14-criterion (100-point) scorecard + transparent evidence trail.
  */
@@ -243,16 +287,19 @@ export async function computeEmployeeAutoEvaluation(env, userId, { month, year, 
   ).bind(userId).first();
   if (!user) return { ok: false, error: 'Không tìm thấy nhân viên', status: 404 };
 
-  // 1. Attendance signals
+  // 1. Attendance signals (use real D1 column `checkin_review_status`, not `location_review_status`)
   const { results: attRows = [] } = await env.DB.prepare(
-    'SELECT id, date, checkin_time, checkout_time, status, late_minutes, work_type, location_review_status FROM attendance WHERE user_id = ? AND date >= ? AND date <= ?'
-  ).bind(userId, start, end).all().catch(() => ({ results: [] }));
+    'SELECT id, date, checkin_time, checkout_time, status, late_minutes, work_type, checkin_review_status FROM attendance WHERE user_id = ? AND date >= ? AND date <= ?'
+  ).bind(userId, start, end).all().catch((err) => {
+    console.warn('[auto-eval] attendance query failed:', err?.message || err);
+    return { results: [] };
+  });
 
   const attendanceDays = attRows.filter(r => r.checkin_time || ['leave', 'wfh', 'present'].includes(String(r.status || '').toLowerCase())).length;
   const lateCount = attRows.filter(r => Number(r.late_minutes || 0) > 0 || String(r.status || '').toLowerCase() === 'late').length;
   const todayIso = new Date().toISOString().slice(0, 10);
   const missedCheckoutCount = attRows.filter(r => r.checkin_time && !r.checkout_time && String(r.date || '') < todayIso && !['leave', 'wfh'].includes(String(r.status || '').toLowerCase())).length;
-  const unapprovedGeofenceCount = attRows.filter(r => String(r.location_review_status || '').toLowerCase() === 'pending').length;
+  const unapprovedGeofenceCount = attRows.filter(r => String(r.checkin_review_status || '').toLowerCase() === 'pending').length;
 
   // 2. Tasks signals
   const { results: taskRows = [] } = await env.DB.prepare(
