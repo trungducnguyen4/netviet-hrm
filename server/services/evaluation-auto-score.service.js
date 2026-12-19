@@ -222,7 +222,8 @@ export function calculateScoresFromSignals(signals = {}) {
   if (tasksLate >= 3) {
     penalties.push(`Trễ deadline ${tasksLate} lần trong tháng (cảnh báo -5đ theo quy định)`);
   }
-  if (total < 50) {
+  const hasPendingBossScores = BOSS_REVIEW_CRITERIA.some(code => scores[code] === null || scores[code] === undefined);
+  if (!hasPendingBossScores && total < 50) {
     penalties.push('Tổng điểm dưới 50đ — Đề xuất HCNS/BGĐ xem xét trao đổi trực tiếp');
   }
 

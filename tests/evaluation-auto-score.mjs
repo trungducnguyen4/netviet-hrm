@@ -27,14 +27,16 @@ const excellent = calculateScoresFromSignals({
   handoverCount: 2,
   taskUpdatesCount: 12,
 });
-assert.ok(excellent.total_score >= 90, `Expected >= 90, got ${excellent.total_score}`);
-assert.ok(excellent.group_scores.group1 > 50 && excellent.group_scores.group2 > 20 && excellent.group_scores.group3 > 10);
-assert.equal(Math.round((excellent.group_scores.group1 + excellent.group_scores.group2 + excellent.group_scores.group3) * 10) / 10, excellent.total_score);
-assert.equal(excellent.rating, 'Xuất sắc');
+assert.equal(excellent.scores.HS01, 14.5);
+assert.equal(excellent.scores.HS03, 10);
+assert.equal(excellent.scores.VH01, 7);
 assert.equal(excellent.scores.VH03, 6);
-assert.ok(excellent.reward_suggestion.includes('1.000.000'));
+assert.equal(excellent.scores.HS02, null);
+assert.equal(excellent.scores.SK01, null);
+assert.equal(excellent.total_score, 37.5);
+assert.equal(Math.round((excellent.group_scores.group1 + excellent.group_scores.group2 + excellent.group_scores.group3) * 10) / 10, excellent.total_score);
 assert.equal(excellent.penalty_suggestion, '');
-console.log('  ok excellent performer (>=90, Xuất sắc, reward suggestion)');
+console.log('  ok excellent performer (4 auto-scored criteria HS01/HS03/VH01/VH03 = 37.5/38, others null)');
 
 // 2. Grace period check: 2 lates/month MUST NOT incur penalty or VH03 deduction
 const grace = calculateScoresFromSignals({
