@@ -406,11 +406,120 @@ export async function renderRecruitment(el, me) {
           .rc-menu-item-danger:hover:not(:disabled) { background:#FEF2F2; }
           .rc-menu-sep { height:1px; background:#F1F5F9; margin:4px -4px; }
           .recruit-mobile-cards { display:none; }
+          .rc-clickable-row { cursor:pointer; transition:background 0.12s ease; }
+          .rc-clickable-row:hover td { background:#F8FAFC; }
+          .rc-charts-grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(260px, 1fr)); gap:12px; margin-bottom:14px; }
+          .rc-chart-card { background:#fff; border:1px solid #E2E8F0; border-radius:10px; padding:12px 14px; }
+          .rc-chart-title { font-size:11.5px; font-weight:700; color:#475569; text-transform:uppercase; letter-spacing:0.04em; margin-bottom:10px; display:flex; align-items:center; justify-content:space-between; }
           @media (max-width: 900px) {
             .recruit-table-wrap { display:none; }
             .recruit-mobile-cards { display:grid; gap:10px; }
           }
         </style>
+        ${(() => {
+          const pool = allCandidates.length ? allCandidates : (pageData.rows || []);
+          const total = pool.length || 1;
+          const stageKeys = [
+            { key: 'new', label: 'Mới tiếp nhận', color: '#64748B' },
+            { key: 'interview', label: 'Phỏng vấn', color: '#2563EB' },
+            { key: 'offer', label: 'Đề xuất (Offer)', color: '#7C3AED' },
+            { key: 'hired', label: 'Đã tuyển', color: '#10B981' },
+            { key: 'rejected', label: 'Chưa phù hợp', color: '#EF4444' },
+          ];
+          const stageCounts = stageKeys.map(s => ({
+            ...s,
+            count: pool.filter(c => String(c.stage || 'new').toLowerCase() === s.key).length,
+          }));
+          const circumference = 2 * Math.PI * 34;
+          let offsetAcc = 0;
+          const donutSegments = stageCounts.filter(s => s.count > 0).map(s => {
+            const len = (s.count / total) * circumference;
+            const seg = `<circle cx="44" cy="44" r="34" fill="none" stroke="${s.color}" stroke-width="11" stroke-dasharray="${len.toFixed(1)} ${(circumference - len).toFixed(1)}" stroke-dashoffset="${(-offsetAcc).toFixed(1)}" transform="rotate(-90 44 44)" />`;
+            offsetAcc += len;
+            return seg;
+          }).join('');
+
+          const scored = pool.filter(c => c.ai_fit_score !== null && c.ai_fit_score !== undefined && c.ai_fit_score !== '');
+          const fitHigh = scored.filter(c => Number(c.ai_fit_score) >= 75).length;
+          const fitMid = scored.filter(c => Number(c.ai_fit_score) >= 55 && Number(c.ai_fit_score) < 75).length;
+          const fitLow = scored.filter(c => Number(c.ai_fit_score) < 55).length;
+          const fitNone = pool.length - scored.length;
+          const fitBars = [
+            { label: 'Phù hợp (≥75%)', count: fitHigh, color: '#10B981' },
+            { label: 'Cân nhắc (55–74%)', count: fitMid, color: '#F59E0B' },
+            { label: 'Chưa đạt (<55%)', count: fitLow, color: '#EF4444' },
+            { label: 'Chưa chấm AI', count: fitNone, color: '#CBD5E1' },
+          ];
+
+          const mailedCount = pool.filter(c => String(c.email_status || '').toLowerCase() === 'sent').length;
+          const avgAi = scored.length ? Math.round(scored.reduce((s, c) => s + Number(c.ai_fit_score || 0), 0) / scored.length) : 0;
+          const progressRows = [
+            { label: 'Đã chấm điểm AI', val: scored.length, pct: Math.round((scored.length / total) * 100), color: '#EE4D2D' },
+            { label: 'Đã gửi Auto-Mail', val: mailedCount, pct: Math.round((mailedCount / total) * 100), color: '#2563EB' },
+            { label: 'Điểm AI trung bình', val: `${avgAi}/100`, pct: avgAi, color: avgAi >= 70 ? '#10B981' : avgAi >= 50 ? '#F59E0B' : '#EF4444' },
+          ];
+
+          return `
+            <div class="rc-charts-grid">
+              <div class="rc-chart-card">
+                <div class="rc-chart-title"><span>Tỉ lệ trạng thái CV</span><span style="color:#0F172A;font-variant-numeric:tabular-nums;">${pool.length} hồ sơ</span></div>
+                <div style="display:flex;align-items:center;gap:14px;">
+                  <svg width="88" height="88" viewBox="0 0 88 88" style="flex-shrink:0;">
+                    <circle cx="44" cy="44" r="34" fill="none" stroke="#F1F5F9" stroke-width="11" />
+                    ${donutSegments}
+                    <text x="44" y="42" text-anchor="middle" font-size="14" font-weight="800" fill="#0F172A">${pool.length}</text>
+                    <text x="44" y="55" text-anchor="middle" font-size="9" font-weight="600" fill="#64748B">CV</text>
+                  </svg>
+                  <div style="display:grid;gap:4px;flex:1;min-width:0;">
+                    ${stageCounts.map(s => `
+                      <div style="display:flex;align-items:center;justify-content:space-between;font-size:11.5px;color:#334155;">
+                        <span style="display:inline-flex;align-items:center;gap:6px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"><span style="width:8px;height:8px;border-radius:50%;background:${s.color};flex-shrink:0;"></span>${esc(s.label)}</span>
+                        <span style="font-weight:700;color:#0F172A;font-variant-numeric:tabular-nums;">${s.count} (${Math.round((s.count / total) * 100)}%)</span>
+                      </div>
+                    `).join('')}
+                  </div>
+                </div>
+              </div>
+
+              <div class="rc-chart-card">
+                <div class="rc-chart-title"><span>Phân bố điểm AI</span><span style="color:#64748B;font-variant-numeric:tabular-nums;">${scored.length}/${pool.length} đã chấm</span></div>
+                <div style="display:grid;gap:8px;">
+                  ${fitBars.map(b => {
+                    const pct = Math.round((b.count / total) * 100);
+                    return `
+                      <div>
+                        <div style="display:flex;justify-content:space-between;font-size:11.5px;margin-bottom:3px;color:#334155;">
+                          <span>${esc(b.label)}</span>
+                          <span style="font-weight:700;color:#0F172A;font-variant-numeric:tabular-nums;">${b.count} · ${pct}%</span>
+                        </div>
+                        <div style="height:7px;border-radius:999px;background:#F1F5F9;overflow:hidden;">
+                          <div style="width:${pct}%;height:100%;border-radius:999px;background:${b.color};transition:width .25s ease;"></div>
+                        </div>
+                      </div>
+                    `;
+                  }).join('')}
+                </div>
+              </div>
+
+              <div class="rc-chart-card">
+                <div class="rc-chart-title"><span>Tiến độ xử lý tự động</span><span style="color:#EE4D2D;font-weight:700;">Live</span></div>
+                <div style="display:grid;gap:11px;">
+                  ${progressRows.map(p => `
+                    <div>
+                      <div style="display:flex;justify-content:space-between;font-size:11.5px;margin-bottom:4px;color:#334155;">
+                        <span>${esc(p.label)}</span>
+                        <span style="font-weight:700;color:#0F172A;font-variant-numeric:tabular-nums;">${p.val} (${p.pct}%)</span>
+                      </div>
+                      <div style="height:8px;border-radius:999px;background:#F1F5F9;overflow:hidden;">
+                        <div style="width:${Math.min(100, Math.max(0, p.pct))}%;height:100%;border-radius:999px;background:${p.color};transition:width .25s ease;"></div>
+                      </div>
+                    </div>
+                  `).join('')}
+                </div>
+              </div>
+            </div>
+          `;
+        })()}
         <div class="recruit-table-wrap">
           <div style="overflow-x:auto;">
             <table class="recruit-grid-table">
@@ -456,7 +565,7 @@ export async function renderRecruitment(el, me) {
                     ? `<span class="rc-badge rc-badge-warning" title="Phát hiện ${c.duplicate_count} hồ sơ có cùng Email hoặc SĐT — được gom cụm liên tiếp">${icon('users', 'xs')} <span>${esc(duplicateMatchLabel(c.duplicate_match_type, c.duplicate_count))}</span></span>`
                     : (isDupSub ? `<span class="rc-badge rc-badge-outline" style="color:#B45309;border-color:#FDE68A;">Cùng cụm</span>` : '');
                   return `
-                    <tr class="${rowClasses}">
+                    <tr class="rc-clickable-row ${rowClasses}" data-id="${c.id}" title="Bấm vào dòng để xem & xử lý hồ sơ">
                       <td>
                         <div style="display:flex;align-items:flex-start;gap:10px;">
                           <div style="width:34px;height:34px;border-radius:9px;background:${isDup ? '#FEF3C7' : '#F8FAFC'};border:1px solid ${isDup ? '#FCD34D' : '#E2E8F0'};color:${isDup ? '#B45309' : '#334155'};font-weight:700;font-size:12px;display:flex;align-items:center;justify-content:center;flex-shrink:0;margin-top:1px;">${esc(initials)}</div>
@@ -520,7 +629,6 @@ export async function renderRecruitment(el, me) {
                       </td>
                       <td style="text-align:right;white-space:nowrap;">
                         <div style="display:inline-flex;align-items:center;gap:4px;justify-content:flex-end;">
-                          <button type="button" class="rc-btn-outline btn-edit-cand" data-id="${c.id}">Xử lý</button>
                           <button type="button" class="rc-btn-ghost-icon btn-row-menu" data-id="${c.id}" aria-label="Thao tác khác" aria-haspopup="menu" aria-expanded="false" title="Thao tác khác">${icon('moreHorizontal', 'sm')}</button>
                         </div>
                       </td>
@@ -535,7 +643,7 @@ export async function renderRecruitment(el, me) {
           ${(pageData.rows || []).map(c => {
             const st = stageInfo(c.stage);
             return `
-              <div class="card" style="padding:14px;border-left:4px solid ${st.color};">
+              <div class="card rc-clickable-row" data-id="${c.id}" style="padding:14px;border-left:4px solid ${st.color};">
                 <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;margin-bottom:6px;">
                   <div>
                     <div style="font-weight:700;font-size:14px;color:#0F172A;">${esc(c.name)}</div>
@@ -554,7 +662,6 @@ export async function renderRecruitment(el, me) {
                 </div>
                 ${(c.ai_score_status === 'error' || c.ai_score_error) ? `<div style="font-size:11px;color:#B91C1C;background:#FEF2F2;border:1px solid #FECACA;border-radius:6px;padding:5px 8px;margin-bottom:8px;">${esc(c.ai_score_error || 'Lỗi kết nối Gemini AI')} <button type="button" class="btn-ai-score" data-id="${c.id}" style="margin-left:6px;padding:1px 6px;border-radius:4px;border:1px solid #FECACA;background:#fff;color:#B91C1C;font-size:10.5px;font-weight:700;cursor:pointer;">Thử lại</button></div>` : ''}
                 <div style="display:flex;gap:6px;flex-wrap:wrap;">
-                  <button type="button" class="btn-secondary btn-sm btn-edit-cand" data-id="${c.id}" style="flex:1;justify-content:center;display:inline-flex;align-items:center;gap:4px;">${icon('pencil', 'xs')} <span>Xử lý</span></button>
                   <button type="button" class="btn-secondary btn-sm btn-resend-mail" data-id="${c.id}" style="display:inline-flex;align-items:center;gap:4px;" ${!c.email ? 'disabled' : ''}>${icon('mail', 'xs')} <span>Gmail</span></button>
                   ${canManageAll ? `<button type="button" class="btn-secondary btn-sm btn-del-cand" data-id="${c.id}" style="color:#DC2626;display:inline-flex;align-items:center;">${icon('trash2', 'xs')}</button>` : ''}
                 </div>
@@ -719,6 +826,15 @@ export async function renderRecruitment(el, me) {
             window.addEventListener('scroll', closeRowMenu, true);
             window.addEventListener('resize', closeRowMenu);
           }, 0);
+        });
+      });
+
+      listEl.querySelectorAll('.rc-clickable-row').forEach(row => {
+        row.addEventListener('click', (e) => {
+          if (e.target.closest('button, a, input, select, .rc-row-menu')) return;
+          closeRowMenu();
+          const cand = allCandidates.find(x => Number(x.id) === Number(row.dataset.id));
+          if (cand) openCandidateDrawer(cand, me, canManageAll, () => { allCandidates = []; loadCandidates(true); });
         });
       });
 

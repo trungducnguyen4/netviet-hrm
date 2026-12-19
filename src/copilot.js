@@ -248,10 +248,9 @@ export function initCopilot(me) {
   const root = document.createElement('div');
   root.id = 'ai-copilot-root';
   root.innerHTML = `
-    <!-- Floating Trigger Button -->
-    <button id="ai-copilot-btn" class="ai-floating-trigger" title="${esc(info.title)} (Tra cứu nội quy, RAG & Tự động hóa)">
-      <span class="ai-trigger-sparkle">${icon('sparkles', 'sm')}</span>
-      <span class="ai-trigger-label">${esc(info.title)}</span>
+    <!-- Floating Trigger Button (Circular, middle-right edge like Lean Solutions) -->
+    <button id="ai-copilot-btn" class="ai-floating-trigger" aria-label="${esc(info.title)}" title="${esc(info.title)} (Tra cứu nội quy, RAG & Tự động hóa)">
+      <span class="ai-trigger-bot">${icon('bot', 'md')}</span>
     </button>
 
     <!-- Copilot Chat Window -->
@@ -907,31 +906,34 @@ function injectCopilotStyles() {
   style.textContent = `
     .ai-floating-trigger {
       position: fixed;
-      bottom: 24px;
-      right: 24px;
+      top: 50%;
+      right: 18px;
+      transform: translateY(-50%);
       z-index: 9990;
+      width: 48px;
+      height: 48px;
       display: flex;
       align-items: center;
-      gap: 8px;
-      padding: 10px 18px;
-      border-radius: 9999px;
+      justify-content: center;
+      padding: 0;
+      border-radius: 50%;
       background: var(--primary-gradient, linear-gradient(135deg, #EE4D2D 0%, #FF643D 100%));
       color: #fff;
-      border: none;
-      box-shadow: 0 10px 25px -5px rgba(238, 77, 45, 0.45), 0 8px 10px -6px rgba(11, 31, 58, 0.12);
+      border: 2px solid #fff;
+      box-shadow: 0 8px 20px -4px rgba(238, 77, 45, 0.45), 0 4px 10px -2px rgba(15, 23, 42, 0.14);
       cursor: pointer;
-      font-weight: 700;
-      font-size: 13.5px;
-      transition: all 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+      transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
     }
     .ai-floating-trigger:hover {
-      transform: translateY(-2px) scale(1.03);
+      transform: translateY(-50%) scale(1.08);
       background: linear-gradient(135deg, #D73211 0%, #EE4D2D 100%);
-      box-shadow: 0 14px 28px -4px rgba(238, 77, 45, 0.55);
+      box-shadow: 0 12px 26px -4px rgba(238, 77, 45, 0.55);
     }
-    .ai-trigger-sparkle {
-      font-size: 16px;
-      animation: ai-pulse 2s infinite;
+    .ai-trigger-bot {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      line-height: 1;
     }
     @keyframes ai-pulse {
       0%, 100% { transform: scale(1); opacity: 1; }

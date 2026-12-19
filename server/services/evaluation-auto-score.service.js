@@ -68,10 +68,11 @@ function monthRange(month, year) {
 }
 
 /**
- * Tiêu chí quan trọng do Sếp tổng / BGĐ chốt điểm cuối (AI chỉ gợi ý điểm tham khảo).
- * Các tiêu chí còn lại được tự động tính từ dữ liệu Chấm công, Task/Deadline & OT.
+ * Chỉ tự động chấm 4 tiêu chí có dữ liệu định lượng rõ ràng: HS01, HS03, VH01, VH03.
+ * 10 tiêu chí còn lại để trống (null) cho Sếp tổng / BGĐ chấm thủ công.
  */
-export const BOSS_REVIEW_CRITERIA = ['HS02', 'HS04', 'HS05', 'SK01', 'SK02', 'SK03', 'SK04'];
+export const AUTO_SCORED_CRITERIA = ['HS01', 'HS03', 'VH01', 'VH03'];
+export const BOSS_REVIEW_CRITERIA = ['HS02', 'HS04', 'HS05', 'HS06', 'VH02', 'VH04', 'SK01', 'SK02', 'SK03', 'SK04'];
 
 const CRITERION_MAX = {
   HS01: 15, HS02: 10, HS03: 10, HS04: 10, HS05: 10, HS06: 5,
@@ -191,14 +192,14 @@ export function calculateScoresFromSignals(signals = {}) {
   const sk04 = clamp(round1(1.5 + Math.min(1.5, selfInitiatedDone * 0.5 + (approvedOtCount > 0 ? 0.5 : 0))), 0, 3);
 
   const scores = {
-    HS01: hs01, HS02: hs02, HS03: hs03, HS04: hs04, HS05: hs05, HS06: hs06,
-    VH01: vh01, VH02: vh02, VH03: vh03, VH04: vh04,
-    SK01: sk01, SK02: sk02, SK03: sk03, SK04: sk04,
+    HS01: hs01, HS02: null, HS03: hs03, HS04: null, HS05: null, HS06: null,
+    VH01: vh01, VH02: null, VH03: vh03, VH04: null,
+    SK01: null, SK02: null, SK03: null, SK04: null,
   };
 
-  const group1 = round1(hs01 + hs02 + hs03 + hs04 + hs05 + hs06);
-  const group2 = round1(vh01 + vh02 + vh03 + vh04);
-  const group3 = round1(sk01 + sk02 + sk03 + sk04);
+  const group1 = round1(hs01 + hs03);
+  const group2 = round1(vh01 + vh03);
+  const group3 = 0;
   const total = round1(group1 + group2 + group3);
   const ratingObj = ratingFor(total);
   const rating = typeof ratingObj === 'string' ? ratingObj : (ratingObj?.label || 'Đạt');
