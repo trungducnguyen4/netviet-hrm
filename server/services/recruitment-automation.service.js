@@ -1296,8 +1296,8 @@ export async function scoreCandidateWithGemini(env, candidate, jobOpening = null
   const prompt = [
     'Bạn là chuyên gia Tuyển dụng (HR Tech ATS) của NetViet Marketing Pro.',
     'Hãy chấm điểm độ phù hợp (0-100) của ứng viên dưới đây với vị trí ứng tuyển và trả về ĐÚNG 1 JSON object hợp lệ (không bọc markdown):',
-    '{"fit_score": 0-100, "recommendation": "Phỏng vấn ngay" | "Cân nhắc" | "Chưa phù hợp", "summary": "Tóm tắt ngắn gọn 2 câu tiếng Việt về điểm mạnh và điểm cần làm rõ", "skills": ["kỹ năng đáp ứng 1", "kỹ năng đáp ứng 2"], "missing_skills": ["kỹ năng còn thiếu 1", "kỹ năng còn thiếu 2"], "criteria_scores": {"location": 0-100, "salary": 0-100, "industry": 0-100, "job_title": 0-100, "experience_years": 0-100, "relevant_experience": 0-100, "education": 0-100, "skills": 0-100}, "evidence_highlights": [{"criterion": "Kỹ năng lõi | Thực chiến | Học vấn | Dự án | Rủi ro", "sentiment": "match" | "warning" | "gap", "quote": "Trích dẫn ngắn chính xác 1 dòng xuất hiện trên CV", "note": "Giải thích ngắn cho HCNS vì sao đoạn này cộng hoặc trừ điểm", "bbox": [ymin, xmin, ymax, xmax]}], "alt_position_suggested": "Tên vị trí khác phù hợp hơn nếu điểm < 70, nếu không để rỗng", "education_status": "student" | "fresh_grad" | "graduated" | "unknown", "hands_on_months": 0, "has_relevant_experience": true}',
-    'Lưu ý: education_status = "student" nếu ứng viên đang là sinh viên ĐH/CĐ chưa tốt nghiệp; hands_on_months = số tháng kinh nghiệm thực chiến ĐÚNG chuyên môn vị trí ứng tuyển (0 nếu chưa có); has_relevant_experience = false nếu chưa từng làm thực tế vai trò này. Với evidence_highlights: trích xuất 4-6 vùng quan trọng nhất trên ảnh/PDF CV kèm tọa độ bbox [ymin, xmin, ymax, xmax] theo thang chuẩn hóa 0-1000 của Gemini Vision để highlight trực tiếp lên CV.',
+    '{"fit_score": 0-100, "recommendation": "Phỏng vấn ngay" | "Cân nhắc" | "Chưa phù hợp", "summary": "Tóm tắt ngắn gọn 2 câu tiếng Việt về điểm mạnh và điểm cần làm rõ", "skills": ["kỹ năng đáp ứng 1", "kỹ năng đáp ứng 2"], "missing_skills": ["kỹ năng còn thiếu 1", "kỹ năng còn thiếu 2"], "criteria_scores": {"location": 0-100, "salary": 0-100, "industry": 0-100, "job_title": 0-100, "experience_years": 0-100, "relevant_experience": 0-100, "education": 0-100, "skills": 0-100}, "evidence_highlights": [{"criterion": "Kỹ năng lõi", "sentiment": "match", "quote": "Python (Proficient), C++, SQL", "note": "Giải thích ngắn cho HCNS vì sao đoạn này cộng hoặc trừ điểm", "bbox": [450, 50, 500, 420]}], "alt_position_suggested": "Tên vị trí khác phù hợp hơn nếu điểm < 70, nếu không để rỗng", "education_status": "student" | "fresh_grad" | "graduated" | "unknown", "hands_on_months": 0, "has_relevant_experience": true}',
+    'Lưu ý: education_status = "student" nếu ứng viên đang là sinh viên ĐH/CĐ chưa tốt nghiệp; hands_on_months = số tháng kinh nghiệm thực chiến ĐÚNG chuyên môn vị trí ứng tuyển (0 nếu chưa có); has_relevant_experience = false nếu chưa từng làm thực tế vai trò này. Với evidence_highlights: trích xuất 4-6 vùng quan trọng nhất trên ảnh/PDF CV; mỗi item phải chọn ĐÚNG 1 criterion (một trong: "Kỹ năng lõi", "Thực chiến", "Học vấn", "Dự án", "Rủi ro"), 1 sentiment ("match", "warning", hoặc "gap"), quote PHẢI là trích dẫn nguyên văn 1 dòng có thật trên CV (TUYỆT ĐỐI KHÔNG ghi placeholder như "Trích dẫn ngắn..."), kèm bbox [ymin, xmin, ymax, xmax] theo thang 0-1000 bám sát đúng dòng đó (nếu không chắc tọa độ thì để null).',
     '',
     '--- HỒ SƠ ỨNG VIÊN ---',
     `Họ tên: ${candidate.name || ''}`,
@@ -1312,8 +1312,8 @@ export async function scoreCandidateWithGemini(env, candidate, jobOpening = null
     '--- MÔ TẢ VỊ TRÍ ĐANG TUYỂN ---',
     `Vị trí: ${job?.title || candidate.position || 'Chưa rõ'}`,
     `Ngân sách lương: ${job?.salary_range || 'Thỏa thuận'}`,
-    `Mô tả: ${String(job?.description || '').slice(0, 800)}`,
-    `Yêu cầu: ${String(job?.requirements || '').slice(0, 800)}`,
+    `Mô tả: ${String(job?.description || '').slice(0, 3000)}`,
+    `Yêu cầu: ${String(job?.requirements || '').slice(0, 3000)}`,
     openJobs.length ? `Các vị trí khác đang mở: ${openJobs.map(j => `${j.title} (${j.salary_range})`).join('; ')}` : '',
   ].filter(Boolean).join('\n');
 
@@ -1546,15 +1546,19 @@ export async function scoreCandidateWithGemini(env, candidate, jobOpening = null
     const sent = ['match', 'warning', 'gap'].includes(String(h?.sentiment || '').toLowerCase())
       ? String(h.sentiment).toLowerCase()
       : 'match';
+    const rawCritLabel = String(h?.criterion || 'Tiêu chí JD').trim();
+    const criterion = (rawCritLabel.includes('|') ? rawCritLabel.split('|')[0].trim() : rawCritLabel).slice(0, 60) || 'Tiêu chí JD';
+    const rawQuote = String(h?.quote || '').trim();
+    const isPlaceholderQuote = /^trích dẫn ngắn/i.test(rawQuote);
     return {
       id: `ev-${idx + 1}`,
-      criterion: String(h?.criterion || 'Tiêu chí JD').trim().slice(0, 60),
+      criterion,
       sentiment: sent,
-      quote: String(h?.quote || '').trim().slice(0, 220),
+      quote: isPlaceholderQuote ? '' : rawQuote.slice(0, 220),
       note: String(h?.note || '').trim().slice(0, 260),
       bbox: validBox,
     };
-  }).filter(h => h.quote || h.note);
+  }).filter(h => (h.quote || h.note) && !/^trích dẫn ngắn/i.test(h.quote));
 
   const critVals = Object.values(rawCrit || {}).map(Number).filter(Number.isFinite);
   const effCrit = (critVals.length && critVals.every(v => v <= 0) && fitScore > 0) ? {} : rawCrit;
