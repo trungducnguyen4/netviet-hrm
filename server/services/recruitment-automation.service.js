@@ -1582,31 +1582,48 @@ export async function scoreCandidateWithGemini(env, candidate, jobOpening = null
   }).filter(h => (h.quote || h.note) && !/^trích dẫn ngắn/i.test(h.quote));
 
   // Deterministically supplement evidence_highlights from real OCR/Markdown lines
-  // so every CV gets 4-6 multi-region highlights instead of only 1 LLM sample box.
+  // dynamically driven by JD matched skills + universal ATS sections (works for ANY role).
   if (ocrRaw && evidenceHighlights.length < 4) {
     const seenQuotes = new Set(evidenceHighlights.map(h => h.quote.toLowerCase()));
     const ocrLines = ocrRaw.split(/\r?\n/).map(l => l.trim()).filter(l => l.length >= 12 && l.length <= 200);
-    const rules = [
-      { criterion: 'Kỹ năng lõi', sentiment: 'match', re: /\b(python|typescript|javascript|sql|c\+\+|java|golang|fastapi)\b/i, note: 'Khớp ngôn ngữ / kỹ năng nền tảng theo JD.' },
-      { criterion: 'AI/ML & Framework', sentiment: 'match', re: /\b(pytorch|tensorflow|scikit-learn|langchain|llamaindex|hugging\s*face|vllm|rag|llm|transformer|opencv|faiss)\b/i, note: 'Có kinh nghiệm trực tiếp với stack AI/ML & LLM.' },
-      { criterion: 'MLOps & Hạ tầng', sentiment: 'match', re: /\b(docker|kubernetes|mlflow|aws|gcp|ci\/cd|terraform|prometheus|sagemaker|eks)\b/i, note: 'Năng lực triển khai & vận hành hệ thống thực tế.' },
-      { criterion: 'Thực chiến', sentiment: 'match', re: /\b(intern|engineer|developer|implemented|developed|optimized|built|deployed|achieved|latency|accuracy)\b/i, note: 'Kinh nghiệm làm dự án / thực tập liên quan trực tiếp.' },
-      { criterion: 'Học vấn', sentiment: 'match', re: /\b(b\.?s\.?|m\.?s\.?|b\.?tech|university|gpa|stanford|berkeley|computer\s*science|artificial\s*intelligence|software\s*engineering|đại\s*học)\b/i, note: 'Nền tảng học vấn đúng chuyên ngành.' },
+    const pushLine = (criterion, line, note, sentiment = 'match') => {
+      if (!line || evidenceHighlights.length >= 5) return;
+      const key = line.toLowerCase();
+      if (seenQuotes.has(key)) return;
+      seenQuotes.add(key);
+      evidenceHighlights.push({
+        id: `ev-${evidenceHighlights.length + 1}`,
+        criterion,
+        sentiment,
+        quote: line.slice(0, 220),
+        note,
+        bbox: null,
+      });
+    };
+
+    // 1. Dynamic JD skill lines (works for IT, Marketing, Design, Content, Sales, HR, Accounting...)
+    const skillTerms = rawSkillsList
+      .flatMap(s => String(s || '').split(/[\/,]/))
+      .map(t => t.trim())
+      .filter(t => t.length >= 2);
+    for (const term of skillTerms) {
+      if (evidenceHighlights.length >= 3) break;
+      const escTerm = term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const re = new RegExp(`(?<![\\p{L}\\p{N}])${escTerm}(?![\\p{L}\\p{N}])`, 'iu');
+      const hit = ocrLines.find(line => re.test(line) && !seenQuotes.has(line.toLowerCase()));
+      if (hit) pushLine('Kỹ năng khớp JD', hit, `Xuất hiện kỹ năng "${term}" theo yêu cầu vị trí ${job?.title || candidate.position || ''}.`);
+    }
+
+    // 2. Universal ATS sections (role-agnostic)
+    const universalRules = [
+      { criterion: 'Kinh nghiệm thực chiến', re: /(\b\d+\s*(?:\+?\s*)?(?:years?|năm|months?|tháng)\b|\b(?:experience|kinh\s*nghiệm|intern|thực\s*tập|manager|executive|specialist|lead|senior|fresher|chuyên\s*viên)\b)/i, note: 'Minh chứng kinh nghiệm làm việc liên quan.' },
+      { criterion: 'Kết quả & Dự án', re: /(\b\d+\s*%|\b(?:project|dự\s*án|campaign|chiến\s*dịch|portfolio|kpi|roi|roas|revenue|doanh\s*thu|built|deployed|achieved|increased|grew|tăng\s*trưởng|đạt\s*được)\b)/i, note: 'Thành tích / dự án thực tế có ngữ cảnh hoặc số liệu.' },
+      { criterion: 'Học vấn & Chứng chỉ', re: /(\b(?:b\.?s\.?|m\.?s\.?|b\.?a\.?|b\.?tech|bachelor|master|university|college|gpa|degree|certificate|certified|ielts|toeic|cpa|pmp|đại\s*học|cao\s*đẳng|cử\s*nhân|thạc\s*sĩ|chứng\s*chỉ)\b)/i, note: 'Nền tảng học vấn / chứng chỉ chuyên môn.' },
     ];
-    for (const rule of rules) {
+    for (const rule of universalRules) {
       if (evidenceHighlights.length >= 5) break;
       const hit = ocrLines.find(line => rule.re.test(line) && !seenQuotes.has(line.toLowerCase()));
-      if (hit) {
-        seenQuotes.add(hit.toLowerCase());
-        evidenceHighlights.push({
-          id: `ev-${evidenceHighlights.length + 1}`,
-          criterion: rule.criterion,
-          sentiment: rule.sentiment,
-          quote: hit.slice(0, 220),
-          note: rule.note,
-          bbox: null,
-        });
-      }
+      if (hit) pushLine(rule.criterion, hit, rule.note);
     }
   }
 
