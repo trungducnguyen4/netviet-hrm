@@ -328,6 +328,39 @@ export async function handleAiRoutes(request, env, me, path, url) {
     }
   }
 
+  // 1b. Admin AI Chat History Tracker (Admin / Ban Giám Đốc only)
+  if (path === '/api/ai/admin/chat-logs' && request.method === 'GET') {
+    const isAdminOrBgd = me.role === 'admin' || /giám\s*đốc/i.test(String(me.department || ''));
+    if (!isAdminOrBgd) return err(403, 'Chỉ Admin / Ban Giám Đốc mới có quyền xem lịch sử chat AI của nhân viên');
+    try {
+      const q = String(url.searchParams.get('q') || '').trim().toLowerCase();
+      const limit = Math.max(1, Math.min(200, parseInt(url.searchParams.get('limit') || '60', 10) || 60));
+      const { results: rows = [] } = await env.DB.prepare(`
+        SELECT l.id, l.user_id, l.conversation_id, l.session_role, l.query_text, l.response_text,
+               l.provider, l.model_name, l.prompt_tokens, l.completion_tokens, l.ttft_ms,
+               l.total_latency_ms, l.created_at,
+               u.full_name, u.employee_code, u.department, u.position
+          FROM ai_generation_logs l
+          LEFT JOIN users u ON u.id = l.user_id
+         ORDER BY l.created_at DESC
+         LIMIT ?
+      `).bind(limit).all();
+      const filtered = q
+        ? rows.filter(r =>
+          String(r.full_name || '').toLowerCase().includes(q)
+          || String(r.employee_code || '').toLowerCase().includes(q)
+          || String(r.department || '').toLowerCase().includes(q)
+          || String(r.query_text || '').toLowerCase().includes(q)
+          || String(r.response_text || '').toLowerCase().includes(q)
+        )
+        : rows;
+      return json({ ok: true, logs: filtered, total: filtered.length });
+    } catch (error) {
+      console.error('Admin AI chat logs error:', error);
+      return err(500, 'Không thể tải lịch sử chat AI');
+    }
+  }
+
   // 2. Knowledge Base Listing
   if (path === '/api/ai/knowledge' && request.method === 'GET') {
     try {

@@ -436,6 +436,23 @@ export async function render(el, me) {
           <div id="rag-docs-list" style="display:grid;gap:8px;"></div>
         </div>
       </div>
+
+      <!-- ADMIN AI CHAT HISTORY TRACKER -->
+      <div class="card" style="padding:16px;margin-top:16px;border:1px solid #E2E8F0;border-radius:12px;background:#fff;">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:12px;">
+          <div>
+            <div style="font-size:15px;font-weight:700;color:#0F172A;">Lịch sử chat AI của nhân viên</div>
+            <div style="font-size:12.5px;color:#64748B;">Chỉ Admin / Ban Giám Đốc xem được toàn bộ truy vấn, phản hồi AI, provider &amp; token từ bảng <code>ai_generation_logs</code>.</div>
+          </div>
+          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+            <input id="rag-chat-search" class="input" type="text" placeholder="Tìm tên NV, mã NV, câu hỏi..." style="height:32px;width:230px;font-size:12.5px;" />
+            <button type="button" id="btn-rag-chat-reload" class="btn-secondary btn-sm" style="height:32px;">Tải lại</button>
+          </div>
+        </div>
+        <div id="rag-chat-logs-wrap" style="overflow-x:auto;">
+          <div style="font-size:12.5px;color:#94A3B8;padding:8px 0;">Đang tải lịch sử chat AI...</div>
+        </div>
+      </div>
     `;
 
     const STORAGE_KEY_MODULES = 'nv_rag_modules_cfg_v1';
@@ -525,6 +542,58 @@ export async function render(el, me) {
 
     renderModules();
     renderDocs();
+
+    const chatLogsWrap = el.querySelector('#rag-chat-logs-wrap');
+    const chatSearchEl = el.querySelector('#rag-chat-search');
+    const loadAdminChatLogs = async () => {
+      if (!chatLogsWrap) return;
+      chatLogsWrap.innerHTML = '<div style="font-size:12.5px;color:#94A3B8;padding:8px 0;">Đang tải lịch sử chat AI...</div>';
+      try {
+        const q = String(chatSearchEl?.value || '').trim();
+        const url = `/api/ai/admin/chat-logs?limit=60${q ? `&q=${encodeURIComponent(q)}` : ''}`;
+        const res = await api.get(url);
+        const logs = res?.logs || [];
+        if (!logs.length) {
+          chatLogsWrap.innerHTML = '<div style="font-size:12.5px;color:#94A3B8;padding:10px 0;">Chưa có lịch sử chat AI nào khớp bộ lọc.</div>';
+          return;
+        }
+        chatLogsWrap.innerHTML = `
+          <table style="width:100%;border-collapse:collapse;font-size:12.5px;">
+            <thead>
+              <tr style="background:#F8FAFC;border-bottom:1px solid #E2E8F0;text-align:left;">
+                <th style="padding:8px 10px;white-space:nowrap;">Thời gian</th>
+                <th style="padding:8px 10px;white-space:nowrap;">Nhân viên</th>
+                <th style="padding:8px 10px;min-width:200px;">Câu hỏi</th>
+                <th style="padding:8px 10px;min-width:260px;">Phản hồi AI</th>
+                <th style="padding:8px 10px;white-space:nowrap;">Model / Token</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${logs.map(l => `
+                <tr style="border-bottom:1px solid #F1F5F9;vertical-align:top;">
+                  <td style="padding:8px 10px;color:#64748B;white-space:nowrap;font-variant-numeric:tabular-nums;">${esc(String(l.created_at || '').slice(0, 19).replace('T', ' '))}</td>
+                  <td style="padding:8px 10px;white-space:nowrap;">
+                    <div style="font-weight:700;color:#0F172A;">${esc(l.full_name || `User #${l.user_id}`)}</div>
+                    <div style="font-size:11px;color:#64748B;">${esc(l.employee_code || '—')} · ${esc(l.department || '—')}</div>
+                  </td>
+                  <td style="padding:8px 10px;color:#0F172A;max-width:280px;word-break:break-word;">${esc(String(l.query_text || '').slice(0, 300))}</td>
+                  <td style="padding:8px 10px;color:#334155;max-width:360px;word-break:break-word;">${esc(String(l.response_text || '').slice(0, 320))}${String(l.response_text || '').length > 320 ? '…' : ''}</td>
+                  <td style="padding:8px 10px;white-space:nowrap;color:#64748B;font-size:11.5px;">
+                    <div><strong>${esc(l.provider || '—')}</strong></div>
+                    <div>${Number(l.prompt_tokens || 0) + Number(l.completion_tokens || 0)} tok · ${Number(l.total_latency_ms || 0)}ms</div>
+                  </td>
+                </tr>
+              `).join('')}
+            </tbody>
+          </table>
+        `;
+      } catch (err) {
+        chatLogsWrap.innerHTML = `<div style="font-size:12.5px;color:#DC2626;padding:8px 0;">${esc(err?.message || 'Không thể tải lịch sử chat AI')}</div>`;
+      }
+    };
+    loadAdminChatLogs();
+    el.querySelector('#btn-rag-chat-reload')?.addEventListener('click', loadAdminChatLogs);
+    chatSearchEl?.addEventListener('keydown', (e) => { if (e.key === 'Enter') loadAdminChatLogs(); });
 
     el.querySelector('#rag-add-doc-form')?.addEventListener('submit', (e) => {
       e.preventDefault();
