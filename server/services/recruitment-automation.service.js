@@ -1458,7 +1458,7 @@ export async function scoreCandidateWithGemini(env, candidate, jobOpening = null
 
   // Anti-Hallucination Grounding: verify every claimed skill against real OCR text (or candidate notes)
   const normText = (t) => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
-  const ocrRaw = String(options?.ocrText || '').trim();
+  const ocrRaw = String(options?.ocrText || cvMarkdownText || '').trim();
   const hasRealOcr = ocrRaw.length >= 40;
   const groundingCorpus = normText(hasRealOcr ? ocrRaw : `${candidate.notes || ''} ${candidate.cv_original_filename || ''}`);
 

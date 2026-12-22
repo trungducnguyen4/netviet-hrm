@@ -1180,7 +1180,9 @@ function openCandidateForm(cand, me, canManageAll, onSaved) {
           </div>
           <div>
             <label class="field-label">Vị trí ứng tuyển *</label>
-            <input id="cf-pos" class="input" required style="width:100%;"/>
+            <select id="cf-pos" class="input" required style="width:100%;">
+              <option value="">Đang tải danh sách vị trí...</option>
+            </select>
           </div>
         </div>
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
@@ -1208,7 +1210,11 @@ function openCandidateForm(cand, me, canManageAll, onSaved) {
           </div>
         </div>
         <div>
-          <label class="field-label">Link CV / Portfolio</label>
+          <label class="field-label">Tải CV từ máy tính (PDF / Ảnh)</label>
+          <input id="cf-cv-file" class="input" type="file" accept=".pdf,.png,.jpg,.jpeg,.webp" style="width:100%;padding:6px 8px;"/>
+        </div>
+        <div>
+          <label class="field-label">Hoặc Link CV / Portfolio</label>
           <input id="cf-cv" class="input" type="url" placeholder="https://..." style="width:100%;"/>
         </div>
         <div>
@@ -1226,18 +1232,67 @@ function openCandidateForm(cand, me, canManageAll, onSaved) {
       </form>
     `);
     document.getElementById('cf-cancel')?.addEventListener('click', closeModal);
+    // Load existing job openings into #cf-pos dropdown
+    (async () => {
+      const posSel = document.getElementById('cf-pos');
+      if (!posSel) return;
+      try {
+        const res = await (api.getJobOpenings ? api.getJobOpenings() : api.get('/api/job-openings'));
+        const jobs = res?.jobs || res?.openings || (Array.isArray(res) ? res : []);
+        if (!jobs.length) {
+          posSel.innerHTML = '<option value="">-- Chọn hoặc nhập vị trí --</option>';
+          return;
+        }
+        posSel.innerHTML = [
+          '<option value="">-- Chọn vị trí đang tuyển --</option>',
+          ...jobs.map(j => `<option value="${esc(j.title)}" data-dept="${esc(j.department || '')}" data-job-id="${esc(j.id || '')}">${esc(j.title)}${j.department ? ` (${esc(j.department)})` : ''}</option>`),
+        ].join('');
+        posSel.addEventListener('change', () => {
+          const opt = posSel.selectedOptions?.[0];
+          const deptVal = opt?.dataset?.dept;
+          const deptSel = document.getElementById('cf-dept');
+          if (deptVal && deptSel && !deptSel.disabled) deptSel.value = deptVal;
+        });
+      } catch (_) {
+        posSel.innerHTML = '<option value="">-- Không tải được danh sách vị trí --</option>';
+      }
+    })();
+
     document.getElementById('cand-modal-form')?.addEventListener('submit', async (e) => {
       e.preventDefault();
       try {
+        const posSel = document.getElementById('cf-pos');
+        const selectedJobId = posSel?.selectedOptions?.[0]?.dataset?.jobId || '';
+        const fileInput = document.getElementById('cf-cv-file');
+        const file = fileInput?.files?.[0] || null;
+        let cvPayload = {};
+        if (file) {
+          const base64Data = await new Promise((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onload = () => {
+              const s = String(reader.result || '');
+              resolve(s.includes(',') ? s.split(',')[1] : s);
+            };
+            reader.onerror = () => reject(new Error('Không đọc được file CV'));
+            reader.readAsDataURL(file);
+          });
+          cvPayload = {
+            cv_base64: base64Data,
+            cv_original_filename: file.name,
+            cv_content_type: file.type || 'application/pdf',
+          };
+        }
         await api.createCandidate({
           name: document.getElementById('cf-name').value.trim(),
           position: document.getElementById('cf-pos').value.trim(),
+          job_opening_id: selectedJobId ? Number(selectedJobId) : undefined,
           email: document.getElementById('cf-email').value.trim(),
           phone: document.getElementById('cf-phone').value.trim(),
           department: document.getElementById('cf-dept').value,
           stage: 'received',
           source: document.getElementById('cf-source').value,
           cv_url: document.getElementById('cf-cv').value.trim(),
+          ...cvPayload,
           notes: document.getElementById('cf-notes').value.trim(),
           send_auto_email: document.getElementById('cf-send-email').checked,
         });
