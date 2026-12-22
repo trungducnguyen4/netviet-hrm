@@ -599,7 +599,7 @@ export async function render(el, me) {
               `).join('')}
             </tbody>
           </table>
-          <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:10px;font-size:12px;color:#64748B;">
+          <div style="position:sticky;bottom:0;z-index:5;background:#fff;border-top:1px solid #E2E8F0;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 4px;margin-top:6px;font-size:12px;color:#64748B;">
             <span>Tổng <strong>${total}</strong> lượt chat · Trang <strong>${chatPage}/${totalPages}</strong></span>
             <div style="display:flex;gap:6px;">
               <button type="button" id="rag-chat-prev" class="btn-secondary btn-sm" style="height:28px;" ${chatPage <= 1 ? 'disabled' : ''}>← Trước</button>
