@@ -1576,10 +1576,39 @@ export async function scoreCandidateWithGemini(env, candidate, jobOpening = null
       criterion,
       sentiment: sent,
       quote: isPlaceholderQuote ? '' : rawQuote.slice(0, 220),
-      note: String(h?.note || '').trim().slice(0, 260),
+      note: /^giải thích ngắn cho hcns/i.test(String(h?.note || '').trim()) ? '' : String(h?.note || '').trim().slice(0, 260),
       bbox: validBox,
     };
   }).filter(h => (h.quote || h.note) && !/^trích dẫn ngắn/i.test(h.quote));
+
+  // Deterministically supplement evidence_highlights from real OCR/Markdown lines
+  // so every CV gets 4-6 multi-region highlights instead of only 1 LLM sample box.
+  if (ocrRaw && evidenceHighlights.length < 4) {
+    const seenQuotes = new Set(evidenceHighlights.map(h => h.quote.toLowerCase()));
+    const ocrLines = ocrRaw.split(/\r?\n/).map(l => l.trim()).filter(l => l.length >= 12 && l.length <= 200);
+    const rules = [
+      { criterion: 'Kỹ năng lõi', sentiment: 'match', re: /\b(python|typescript|javascript|sql|c\+\+|java|golang|fastapi)\b/i, note: 'Khớp ngôn ngữ / kỹ năng nền tảng theo JD.' },
+      { criterion: 'AI/ML & Framework', sentiment: 'match', re: /\b(pytorch|tensorflow|scikit-learn|langchain|llamaindex|hugging\s*face|vllm|rag|llm|transformer|opencv|faiss)\b/i, note: 'Có kinh nghiệm trực tiếp với stack AI/ML & LLM.' },
+      { criterion: 'MLOps & Hạ tầng', sentiment: 'match', re: /\b(docker|kubernetes|mlflow|aws|gcp|ci\/cd|terraform|prometheus|sagemaker|eks)\b/i, note: 'Năng lực triển khai & vận hành hệ thống thực tế.' },
+      { criterion: 'Thực chiến', sentiment: 'match', re: /\b(intern|engineer|developer|implemented|developed|optimized|built|deployed|achieved|latency|accuracy)\b/i, note: 'Kinh nghiệm làm dự án / thực tập liên quan trực tiếp.' },
+      { criterion: 'Học vấn', sentiment: 'match', re: /\b(b\.?s\.?|m\.?s\.?|b\.?tech|university|gpa|stanford|berkeley|computer\s*science|artificial\s*intelligence|software\s*engineering|đại\s*học)\b/i, note: 'Nền tảng học vấn đúng chuyên ngành.' },
+    ];
+    for (const rule of rules) {
+      if (evidenceHighlights.length >= 5) break;
+      const hit = ocrLines.find(line => rule.re.test(line) && !seenQuotes.has(line.toLowerCase()));
+      if (hit) {
+        seenQuotes.add(hit.toLowerCase());
+        evidenceHighlights.push({
+          id: `ev-${evidenceHighlights.length + 1}`,
+          criterion: rule.criterion,
+          sentiment: rule.sentiment,
+          quote: hit.slice(0, 220),
+          note: rule.note,
+          bbox: null,
+        });
+      }
+    }
+  }
 
   const critVals = Object.values(rawCrit || {}).map(Number).filter(Number.isFinite);
   const effCrit = (critVals.length && critVals.every(v => v <= 0) && fitScore > 0) ? {} : rawCrit;
