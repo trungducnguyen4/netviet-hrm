@@ -73,6 +73,29 @@ export async function runCopilotTurnStream(env, {
     return;
   }
 
+  // Fast D1 lookup for open recruitment positions (`job_openings`)
+  if (/(vị\s*trí|vi\s*tri|job|tuyển\s*dụng|tuyen\s*dung).*(đang\s*tuyển|dang\s*tuyen|mở|open|hiện\s*có|hien\s*co|tất\s*cả|tat\s*ca)/i.test(query)
+    || /(đang\s*tuyển|dang\s*tuyen).*(vị\s*trí|vi\s*tri|gì|gi|nào|nao)/i.test(query)) {
+    try {
+      const { results: openJobs = [] } = await env.DB.prepare(
+        "SELECT id, title, department, location, salary_range, status FROM job_openings WHERE status = 'open' ORDER BY id DESC LIMIT 20"
+      ).all();
+      let msg = '';
+      if (!openJobs.length) {
+        msg = 'Hiện tại công ty chưa có vị trí nào đang mở tuyển (`status = open`).';
+      } else {
+        const lines = openJobs.map((j, i) => `${i + 1}. **${j.title}** — ${j.department || '—'} · ${j.location || '—'} · Ngân sách: ${j.salary_range || 'Thỏa thuận'}`);
+        msg = `Hiện tại công ty đang mở tuyển **${openJobs.length} vị trí**:\n\n${lines.join('\n')}`;
+      }
+      await onEvent('status', { message: 'Đang tra cứu vị trí đang tuyển...' });
+      for await (const chunk of streamPacedText(msg, 12)) {
+        await onEvent('delta', { text: chunk });
+      }
+      await onEvent('done', { provider: 'd1-recruitment', model: 'job-openings-lookup' });
+      return;
+    } catch (_) {}
+  }
+
   if (isAskingOtherSalary && !isPrivileged) {
     const targetName = targetSalaryName;
     const selfLastName = String(me.full_name || '').toLowerCase().split(' ').pop();
