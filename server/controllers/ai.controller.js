@@ -334,7 +334,18 @@ export async function handleAiRoutes(request, env, me, path, url) {
     if (!isAdminOrBgd) return err(403, 'Chỉ Admin / Ban Giám Đốc mới có quyền xem lịch sử chat AI của nhân viên');
     try {
       const q = String(url.searchParams.get('q') || '').trim().toLowerCase();
-      const limit = Math.max(1, Math.min(200, parseInt(url.searchParams.get('limit') || '60', 10) || 60));
+      const range = String(url.searchParams.get('range') || 'all').toLowerCase();
+      const page = Math.max(1, parseInt(url.searchParams.get('page') || '1', 10) || 1);
+      const pageSize = Math.max(5, Math.min(100, parseInt(url.searchParams.get('page_size') || url.searchParams.get('limit') || '20', 10) || 20));
+      let sinceIso = '';
+      if (range === 'today') {
+        const d = new Date(Date.now() + 7 * 3600 * 1000);
+        sinceIso = `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(d.getUTCDate()).padStart(2, '0')}`;
+      } else if (range === 'week') {
+        sinceIso = new Date(Date.now() - 7 * 86400000).toISOString().slice(0, 10);
+      } else if (range === 'month') {
+        sinceIso = new Date(Date.now() - 30 * 86400000).toISOString().slice(0, 10);
+      }
       const { results: rows = [] } = await env.DB.prepare(`
         SELECT l.id, l.user_id, l.conversation_id, l.session_role, l.query_text, l.response_text,
                l.provider, l.model_name, l.prompt_tokens, l.completion_tokens, l.ttft_ms,
@@ -342,9 +353,10 @@ export async function handleAiRoutes(request, env, me, path, url) {
                u.full_name, u.employee_code, u.department, u.position
           FROM ai_generation_logs l
           LEFT JOIN users u ON u.id = l.user_id
+         ${sinceIso ? "WHERE substr(l.created_at, 1, 10) >= ?" : ''}
          ORDER BY l.created_at DESC
-         LIMIT ?
-      `).bind(limit).all();
+         LIMIT 500
+      `).bind(...(sinceIso ? [sinceIso] : [])).all();
       const filtered = q
         ? rows.filter(r =>
           String(r.full_name || '').toLowerCase().includes(q)
@@ -354,7 +366,19 @@ export async function handleAiRoutes(request, env, me, path, url) {
           || String(r.response_text || '').toLowerCase().includes(q)
         )
         : rows;
-      return json({ ok: true, logs: filtered, total: filtered.length });
+      const total = filtered.length;
+      const totalPages = Math.max(1, Math.ceil(total / pageSize));
+      const safePage = Math.min(page, totalPages);
+      const startIdx = (safePage - 1) * pageSize;
+      return json({
+        ok: true,
+        logs: filtered.slice(startIdx, startIdx + pageSize),
+        total,
+        page: safePage,
+        page_size: pageSize,
+        total_pages: totalPages,
+        range,
+      });
     } catch (error) {
       console.error('Admin AI chat logs error:', error);
       return err(500, 'Không thể tải lịch sử chat AI');

@@ -445,6 +445,12 @@ export async function render(el, me) {
             <div style="font-size:12.5px;color:#64748B;">Chỉ Admin / Ban Giám Đốc xem được toàn bộ truy vấn, phản hồi AI, provider &amp; token từ bảng <code>ai_generation_logs</code>.</div>
           </div>
           <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+            <select id="rag-chat-range" class="input" style="height:32px;width:130px;font-size:12.5px;">
+              <option value="all">Tất cả thời gian</option>
+              <option value="today">Hôm nay</option>
+              <option value="week">7 ngày qua</option>
+              <option value="month">30 ngày qua</option>
+            </select>
             <input id="rag-chat-search" class="input" type="text" placeholder="Tìm tên NV, mã NV, câu hỏi..." style="height:32px;width:230px;font-size:12.5px;" />
             <button type="button" id="btn-rag-chat-reload" class="btn-secondary btn-sm" style="height:32px;">Tải lại</button>
           </div>
@@ -545,14 +551,21 @@ export async function render(el, me) {
 
     const chatLogsWrap = el.querySelector('#rag-chat-logs-wrap');
     const chatSearchEl = el.querySelector('#rag-chat-search');
+    const chatRangeEl = el.querySelector('#rag-chat-range');
+    let chatPage = 1;
+    const chatPageSize = 15;
     const loadAdminChatLogs = async () => {
       if (!chatLogsWrap) return;
       chatLogsWrap.innerHTML = '<div style="font-size:12.5px;color:#94A3B8;padding:8px 0;">Đang tải lịch sử chat AI...</div>';
       try {
         const q = String(chatSearchEl?.value || '').trim();
-        const url = `/api/ai/admin/chat-logs?limit=60${q ? `&q=${encodeURIComponent(q)}` : ''}`;
+        const range = String(chatRangeEl?.value || 'all');
+        const url = `/api/ai/admin/chat-logs?page=${chatPage}&page_size=${chatPageSize}&range=${encodeURIComponent(range)}${q ? `&q=${encodeURIComponent(q)}` : ''}`;
         const res = await api.get(url);
         const logs = res?.logs || [];
+        const total = Number(res?.total || logs.length);
+        const totalPages = Math.max(1, Number(res?.total_pages || 1));
+        chatPage = Math.min(chatPage, totalPages);
         if (!logs.length) {
           chatLogsWrap.innerHTML = '<div style="font-size:12.5px;color:#94A3B8;padding:10px 0;">Chưa có lịch sử chat AI nào khớp bộ lọc.</div>';
           return;
@@ -586,14 +599,24 @@ export async function render(el, me) {
               `).join('')}
             </tbody>
           </table>
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:10px;font-size:12px;color:#64748B;">
+            <span>Tổng <strong>${total}</strong> lượt chat · Trang <strong>${chatPage}/${totalPages}</strong></span>
+            <div style="display:flex;gap:6px;">
+              <button type="button" id="rag-chat-prev" class="btn-secondary btn-sm" style="height:28px;" ${chatPage <= 1 ? 'disabled' : ''}>← Trước</button>
+              <button type="button" id="rag-chat-next" class="btn-secondary btn-sm" style="height:28px;" ${chatPage >= totalPages ? 'disabled' : ''}>Sau →</button>
+            </div>
+          </div>
         `;
+        chatLogsWrap.querySelector('#rag-chat-prev')?.addEventListener('click', () => { if (chatPage > 1) { chatPage -= 1; loadAdminChatLogs(); } });
+        chatLogsWrap.querySelector('#rag-chat-next')?.addEventListener('click', () => { if (chatPage < totalPages) { chatPage += 1; loadAdminChatLogs(); } });
       } catch (err) {
         chatLogsWrap.innerHTML = `<div style="font-size:12.5px;color:#DC2626;padding:8px 0;">${esc(err?.message || 'Không thể tải lịch sử chat AI')}</div>`;
       }
     };
     loadAdminChatLogs();
-    el.querySelector('#btn-rag-chat-reload')?.addEventListener('click', loadAdminChatLogs);
-    chatSearchEl?.addEventListener('keydown', (e) => { if (e.key === 'Enter') loadAdminChatLogs(); });
+    chatRangeEl?.addEventListener('change', () => { chatPage = 1; loadAdminChatLogs(); });
+    el.querySelector('#btn-rag-chat-reload')?.addEventListener('click', () => { chatPage = 1; loadAdminChatLogs(); });
+    chatSearchEl?.addEventListener('keydown', (e) => { if (e.key === 'Enter') { chatPage = 1; loadAdminChatLogs(); } });
 
     el.querySelector('#rag-add-doc-form')?.addEventListener('submit', (e) => {
       e.preventDefault();
