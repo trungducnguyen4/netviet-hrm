@@ -557,6 +557,73 @@ export async function handlePublicRecruitmentRoutes(request, env, path, ctx, { r
   }
 
   // ── AUTO-ONBOARD WHEN CANDIDATE ACCEPTS OFFER VIA GMAIL (Secured by X-NetViet-Inbound-Key) ──
+  // ── N8N OFFER DECLINED CALLBACK (Secured by X-NetViet-Inbound-Key) ──
+  if (path === '/api/integrations/n8n/candidates/offer-declined' && request.method === 'POST') {
+    await ensureRecruitmentSchema(env);
+    const settings = await getAutomationSettings(env);
+    const providedKey = String(
+      request.headers.get('X-NetViet-Inbound-Key') ||
+      request.headers.get('Authorization')?.replace(/^Bearer\s+/i, '') ||
+      ''
+    ).trim();
+    if (!settings.inbound_api_key || !providedKey || providedKey !== settings.inbound_api_key) {
+      return json({ error: 'Unauthorized: X-NetViet-Inbound-Key không hợp lệ' }, 401);
+    }
+    const b = await request.json().catch(() => ({}));
+    const email = String(b.email || '').trim().toLowerCase();
+    const appCodeInput = String(b.application_code || '').trim().toUpperCase();
+    const reason = String(b.reason || 'Ứng viên từ chối Offer qua email').trim();
+    let candidate = null;
+    if (appCodeInput) {
+      candidate = await env.DB.prepare('SELECT * FROM candidates WHERE upper(application_code) = ? LIMIT 1')
+        .bind(appCodeInput).first().catch(() => null);
+    }
+    if (!candidate && email) {
+      candidate = await env.DB.prepare(
+        "SELECT * FROM candidates WHERE lower(email) = ? ORDER BY CASE WHEN stage = 'offer' THEN 0 ELSE 1 END, id DESC LIMIT 1"
+      ).bind(email).first().catch(() => null);
+    }
+    if (!candidate) {
+      return json({ error: 'Không tìm thấy hồ sơ ứng viên khớp email / mã hồ sơ' }, 404);
+    }
+    const newNote = [candidate.notes || '', `[TỪ CHỐI OFFER] ${reason}`].filter(Boolean).join('\n');
+    await env.DB.prepare("UPDATE candidates SET stage = 'rejected', notes = ? WHERE id = ?")
+      .bind(newNote, candidate.id).run();
+    return json({
+      ok: true,
+      id: candidate.id,
+      application_code: candidate.application_code || generateApplicationCode(candidate.id),
+      name: candidate.name,
+      email: candidate.email || email,
+      position: candidate.position,
+      stage: 'rejected',
+      reason,
+    });
+  }
+
+  // ── N8N PENDING OFFERS SLA CHECK (Secured by X-NetViet-Inbound-Key) ──
+  if (path === '/api/integrations/n8n/candidates/pending-offers' && request.method === 'GET') {
+    await ensureRecruitmentSchema(env);
+    const settings = await getAutomationSettings(env);
+    const providedKey = String(
+      request.headers.get('X-NetViet-Inbound-Key') ||
+      request.headers.get('Authorization')?.replace(/^Bearer\s+/i, '') ||
+      ''
+    ).trim();
+    if (!settings.inbound_api_key || !providedKey || providedKey !== settings.inbound_api_key) {
+      return json({ error: 'Unauthorized: X-NetViet-Inbound-Key không hợp lệ' }, 401);
+    }
+    const hours = Math.max(1, Math.min(720, parseInt(url.searchParams.get('hours') || '48', 10) || 48));
+    const { results = [] } = await env.DB.prepare(`
+      SELECT id, application_code, name, email, phone, position, department, stage, created_at, updated_at
+        FROM candidates
+       WHERE stage = 'offer'
+         AND COALESCE(updated_at, created_at) <= datetime('now', 'localtime', ?)
+       ORDER BY id ASC
+    `).bind(`-${hours} hours`).all().catch(() => ({ results: [] }));
+    return json({ ok: true, hours, count: results.length, pending_offers: results });
+  }
+
   if (path === '/api/integrations/n8n/candidates/offer-accepted' && request.method === 'POST') {
     await ensureRecruitmentSchema(env);
     const settings = await getAutomationSettings(env);
