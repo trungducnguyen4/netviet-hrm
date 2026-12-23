@@ -307,6 +307,69 @@ export async function handlePublicRecruitmentRoutes(request, env, path, ctx, { r
     }, 201);
   }
 
+  // ── N8N PRE-GEMINI DEDUPLICATION CHECK (Secured by X-NetViet-Inbound-Key) ──
+  if (path === '/api/integrations/n8n/candidates/check' && request.method === 'GET') {
+    await ensureRecruitmentSchema(env);
+    const settings = await getAutomationSettings(env);
+    const providedKey = String(
+      request.headers.get('X-NetViet-Inbound-Key') ||
+      request.headers.get('Authorization')?.replace(/^Bearer\s+/i, '') ||
+      ''
+    ).trim();
+    if (!settings.inbound_api_key || !providedKey || providedKey !== settings.inbound_api_key) {
+      return json({ error: 'Unauthorized: X-NetViet-Inbound-Key không hợp lệ' }, 401);
+    }
+    const extMsgId = String(url.searchParams.get('external_message_id') || url.searchParams.get('message_id') || '').trim();
+    if (!extMsgId) return json({ ok: true, exists: false });
+    const existing = await env.DB.prepare(
+      'SELECT id, application_code, stage, shortlist_status FROM candidates WHERE external_message_id = ? LIMIT 1'
+    ).bind(extMsgId).first().catch(() => null);
+    if (!existing) return json({ ok: true, exists: false });
+    return json({
+      ok: true,
+      exists: true,
+      id: existing.id,
+      application_code: existing.application_code || generateApplicationCode(existing.id),
+      stage: existing.stage || 'received',
+      shortlist_status: existing.shortlist_status || '',
+    });
+  }
+
+  // ── N8N SLA STATUS CHECK (Secured by X-NetViet-Inbound-Key) ──
+  if (path === '/api/integrations/n8n/candidates/status' && request.method === 'GET') {
+    await ensureRecruitmentSchema(env);
+    const settings = await getAutomationSettings(env);
+    const providedKey = String(
+      request.headers.get('X-NetViet-Inbound-Key') ||
+      request.headers.get('Authorization')?.replace(/^Bearer\s+/i, '') ||
+      ''
+    ).trim();
+    if (!settings.inbound_api_key || !providedKey || providedKey !== settings.inbound_api_key) {
+      return json({ error: 'Unauthorized: X-NetViet-Inbound-Key không hợp lệ' }, 401);
+    }
+    const idParam = parseInt(url.searchParams.get('id') || '0', 10);
+    const appCode = String(url.searchParams.get('application_code') || '').trim().toUpperCase();
+    let row = null;
+    if (idParam > 0) {
+      row = await env.DB.prepare('SELECT id, application_code, stage, shortlist_status, name, position, updated_at FROM candidates WHERE id = ? LIMIT 1').bind(idParam).first().catch(() => null);
+    } else if (appCode) {
+      row = await env.DB.prepare('SELECT id, application_code, stage, shortlist_status, name, position, updated_at FROM candidates WHERE upper(application_code) = ? LIMIT 1').bind(appCode).first().catch(() => null);
+    }
+    if (!row) return json({ ok: false, exists: false, error: 'Không tìm thấy hồ sơ' }, 404);
+    return json({
+      ok: true,
+      exists: true,
+      id: row.id,
+      application_code: row.application_code || generateApplicationCode(row.id),
+      stage: row.stage || 'received',
+      shortlist_status: row.shortlist_status || '',
+      is_pending_review: String(row.stage || 'received').toLowerCase() === 'received',
+      name: row.name,
+      position: row.position,
+      updated_at: row.updated_at || '',
+    });
+  }
+
   // ── INBOUND GMAIL CV + AI SCAN FROM N8N (Secured by X-NetViet-Inbound-Key) ──
   if (path === '/api/integrations/n8n/candidates/inbound' && request.method === 'POST') {
     await ensureRecruitmentSchema(env);
@@ -359,12 +422,16 @@ export async function handlePublicRecruitmentRoutes(request, env, path, ctx, { r
     const aiFitScore = Number.isFinite(rawScore) ? rawScore : null;
     const today = new Date().toISOString().slice(0, 10);
 
+    const allowedStages = new Set(['received', 'interview1', 'offer', 'rejected']);
+    const requestedStage = String(b.stage || 'received').trim().toLowerCase();
+    const initialStage = allowedStages.has(requestedStage) ? requestedStage : 'received';
+
     const insertRes = await env.DB.prepare(`
       INSERT INTO candidates (
         user_id, name, position, department, apply_date, source, stage,
         notes, email, phone, cv_url, expected_salary, experience_years,
         email_status, ai_summary, ai_fit_score, ai_skills, ai_recommendation, external_message_id
-      ) VALUES (?, ?, ?, ?, ?, ?, 'received', ?, ?, ?, ?, ?, ?, 'sent', ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'sent', ?, ?, ?, ?, ?)
     `).bind(
       env.USER_ID || 1,
       name,
@@ -372,6 +439,7 @@ export async function handlePublicRecruitmentRoutes(request, env, path, ctx, { r
       department,
       today,
       String(b.source || 'Gmail (AI Scan)').trim(),
+      initialStage,
       notes,
       email,
       phone,
