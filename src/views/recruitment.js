@@ -499,12 +499,13 @@ export async function renderRecruitment(el, me) {
             <table class="recruit-grid-table">
               <thead>
                 <tr>
-                  <th style="width:26%;">Ứng viên</th>
-                  <th style="width:22%;">Vị trí &amp; CV</th>
-                  <th style="width:18%;">Điểm AI (/100)</th>
-                  <th style="width:14%;">Trạng thái &amp; Gmail</th>
-                  <th style="width:11%;">Ngày nộp / PV</th>
-                  <th style="width:9%;text-align:right;">Thao tác</th>
+                  <th style="width:24%;">Ứng viên</th>
+                  <th style="width:17%;">Vị trí &amp; CV</th>
+                  <th style="width:13%;">Kinh nghiệm &amp; Lương</th>
+                  <th style="width:14%;">Điểm AI (/100)</th>
+                  <th style="width:12%;">Trạng thái &amp; Gmail</th>
+                  <th style="width:10%;">Ngày nộp / PV</th>
+                  <th style="width:10%;text-align:right;">Thao tác</th>
                 </tr>
               </thead>
               <tbody>
@@ -549,9 +550,9 @@ export async function renderRecruitment(el, me) {
                               ${c.application_code ? `<span class="rc-badge rc-badge-outline" style="font-variant-numeric:tabular-nums;">${esc(c.application_code)}</span>` : ''}
                               ${dupBadge}
                             </div>
-                            <div style="font-size:12px;color:#64748B;margin-top:2px;display:flex;flex-direction:column;gap:1px;">
-                              ${c.email ? `<span style="overflow:hidden;text-overflow:ellipsis;">${esc(c.email)}</span>` : ''}
-                              ${c.phone ? `<span style="font-variant-numeric:tabular-nums;">${esc(c.phone)}</span>` : ''}
+                            <div style="font-size:12px;color:#64748B;margin-top:3px;display:flex;align-items:center;flex-wrap:wrap;gap:4px 10px;">
+                              ${c.email ? `<span style="display:inline-flex;align-items:center;gap:4px;overflow:hidden;text-overflow:ellipsis;">${icon('mail', 'xs')} <span>${esc(c.email)}</span></span>` : ''}
+                              ${c.phone ? `<span style="display:inline-flex;align-items:center;gap:4px;font-variant-numeric:tabular-nums;">${icon('phone', 'xs')} <span>${esc(c.phone)}</span></span>` : ''}
                             </div>
                             ${c.notes ? `<div style="margin-top:4px;font-size:11.5px;color:#64748B;font-style:italic;max-width:190px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${esc(c.notes)}">Ghi chú: ${esc(c.notes)}</div>` : ''}
                           </div>
@@ -559,11 +560,17 @@ export async function renderRecruitment(el, me) {
                       </td>
                       <td>
                         <div style="font-weight:600;color:#0F172A;line-height:1.35;">${esc(c.position || 'Chưa rõ vị trí')}</div>
-                        <div style="font-size:12px;color:#64748B;margin-top:2px;">${esc(c.department || '—')}${c.experience_years ? ` · ${esc(c.experience_years)}` : ''}</div>
+                        <div style="font-size:12px;color:#64748B;margin-top:2px;">${esc(c.department || '—')}</div>
                         <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:6px;align-items:center;">
                           ${cvHref
                             ? `<a href="${esc(cvHref)}" target="_blank" rel="noopener" class="rc-cv-link" title="${esc(c.cv_original_filename || 'Xem CV')}">${icon('fileText', 'xs')} <span>${esc(cvLabel)}</span></a>`
                             : `<span style="font-size:11.5px;color:#94A3B8;">Chưa có CV</span>`}
+                        </div>
+                      </td>
+                      <td>
+                        <div style="display:flex;flex-direction:column;gap:4px;font-size:12px;color:#334155;">
+                          <span style="display:inline-flex;align-items:center;gap:5px;color:${c.experience_years ? '#334155' : '#94A3B8'};">${icon('briefcase', 'xs')} <span>${esc(c.experience_years || '—')}</span></span>
+                          <span style="display:inline-flex;align-items:center;gap:5px;color:${hasSalary ? (overBudget ? '#B45309' : '#334155') : '#94A3B8'};font-variant-numeric:tabular-nums;">${icon('wallet', 'xs')} <span>${esc(hasSalary ? c.expected_salary : 'Thỏa thuận')}</span></span>
                         </div>
                       </td>
                       <td>
@@ -603,6 +610,7 @@ export async function renderRecruitment(el, me) {
                       </td>
                       <td style="text-align:right;white-space:nowrap;">
                         <div style="display:inline-flex;align-items:center;gap:4px;justify-content:flex-end;">
+                          <button type="button" class="rc-btn-outline btn-edit-cand" data-id="${c.id}">Xử lý</button>
                           <button type="button" class="rc-btn-ghost-icon btn-row-menu" data-id="${c.id}" aria-label="Thao tác khác" aria-haspopup="menu" aria-expanded="false" title="Thao tác khác">${icon('moreHorizontal', 'sm')}</button>
                         </div>
                       </td>
