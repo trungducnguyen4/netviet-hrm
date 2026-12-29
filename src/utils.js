@@ -384,11 +384,36 @@ export function paginateRows(rows, page = 1, pageSize = PAGE_SIZE) {
 export function paginationHTML({ page = 1, total = 0, pageSize = PAGE_SIZE } = {}) {
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
   if (total <= pageSize) return '';
+  const safePage = Math.min(Math.max(parseInt(page, 10) || 1, 1), totalPages);
+  const start = (safePage - 1) * pageSize + 1;
+  const end = Math.min(total, safePage * pageSize);
+
+  const pageNums = [];
+  if (totalPages <= 7) {
+    for (let i = 1; i <= totalPages; i++) pageNums.push(i);
+  } else {
+    pageNums.push(1);
+    if (safePage > 3) pageNums.push('...');
+    const from = Math.max(2, safePage - 1);
+    const to = Math.min(totalPages - 1, safePage + 1);
+    for (let i = from; i <= to; i++) pageNums.push(i);
+    if (safePage < totalPages - 2) pageNums.push('...');
+    pageNums.push(totalPages);
+  }
+
   return `
-    <div class="pagination" style="display:flex;align-items:center;justify-content:flex-end;gap:8px;padding:12px;flex-wrap:wrap;">
-      <button class="btn-secondary btn-sm" data-page="${Math.max(1, page - 1)}" ${page <= 1 ? 'disabled' : ''}>Trước</button>
-      <span style="font-size:12px;color:var(--text-2);">Trang ${page}/${totalPages} · ${total} dòng</span>
-      <button class="btn-secondary btn-sm" data-page="${Math.min(totalPages, page + 1)}" ${page >= totalPages ? 'disabled' : ''}>Sau</button>
+    <div class="pagination">
+      <div class="pagination-info">
+        Hiển thị <strong>${start} - ${end}</strong> trong tổng số <strong>${total}</strong> dòng
+      </div>
+      <div class="pagination-controls">
+        <button type="button" class="pagination-btn pagination-nav" data-page="${Math.max(1, safePage - 1)}" ${safePage <= 1 ? 'disabled' : ''}>‹ Trước</button>
+        ${pageNums.map(p => p === '...'
+          ? `<span class="pagination-ellipsis">…</span>`
+          : `<button type="button" class="pagination-btn ${p === safePage ? 'is-active' : ''}" data-page="${p}" ${p === safePage ? 'aria-current="page"' : ''}>${p}</button>`
+        ).join('')}
+        <button type="button" class="pagination-btn pagination-nav" data-page="${Math.min(totalPages, safePage + 1)}" ${safePage >= totalPages ? 'disabled' : ''}>Sau ›</button>
+      </div>
     </div>
   `;
 }
