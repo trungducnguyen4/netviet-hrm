@@ -32,11 +32,14 @@ flowchart TD
   ```powershell
   npm test
   ```
-- **Yêu cầu bắt buộc**: Cả 4 bộ test phải PASS 100%:
-  1. `tests/geofence.test.js`: Tính toán khoảng cách Haversine, xác định nhân viên nằm trong/ngoài bán kính 200m văn phòng NetViet HCM.
-  2. `tests/attendance-period.test.js`: Logic chốt kỳ công ngày 26 tháng trước đến 25 tháng này, tính toán làm tròn công 0.5/1.0.
-  3. `tests/multi-proof.test.js`: Kiểm tra điều kiện chấm công đa yếu tố (GPS + Wifi BSSID + Ảnh chụp).
-  4. `tests/security-audit.test.js`: Kiểm tra chống vượt quyền (Privilege Escalation), chặn truy cập trái phép.
+- **Các nhóm kiểm thử thực tế trong `package.json`** (cú pháp `node --check` + các suite `.mjs`):
+  1. `tests/geofence.mjs` (`npm run test:geofence`): Toán học Haversine, xác thực tọa độ check-in trong/ngoài bán kính văn phòng, phân quyền bản đồ check-in.
+  2. `tests/attendance-period.mjs` (`npm run test:attendance-period`): Logic chốt kỳ công và làm tròn công.
+  3. `tests/multi-proof-wfh-ot.mjs` (`npm run test:multi-proof`): Logic minh chứng đa yếu tố cho đơn WFH & OT.
+  4. `tests/security-audit.mjs` & `tests/enterprise-audit-log.mjs`: Chống vượt quyền (RBAC 5 tầng), ẩn secret trong audit log, xuất CSV UTF-8.
+  5. `tests/recruitment-automation.mjs`, `tests/recruitment-ai-inbound.mjs`, `tests/recruitment-shortlist-cluster.mjs`: Tự động hóa tuyển dụng, chấm điểm AI, gom cụm trùng lặp.
+  6. `tests/approval-escalation-sync.mjs`, `tests/evaluation-auto-score.mjs`, `tests/ai-rag-qa-audit.mjs` (`npm run test:ai-qa`): Luồng leo thang duyệt đơn, tự động đánh giá, kiểm toán AI RAG.
+- Nếu có suite nào fail sẵn từ `main` (pre-existing failure), **bắt buộc ghi rõ tên file + dòng lỗi** trong báo cáo Confidence, không được bỏ qua im lặng.
 
 ### Trụ Cột 2: Xác minh API & Cơ sở dữ liệu Cloudflare D1
 - Kiểm tra tính toàn vẹn của dữ liệu:
