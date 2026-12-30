@@ -168,6 +168,7 @@ export async function ensureRecruitmentSchema(env) {
   const settingsAlterCols = [
     "ALTER TABLE recruitment_automation_settings ADD COLUMN inbound_api_key TEXT DEFAULT ''",
     "ALTER TABLE recruitment_automation_settings ADD COLUMN gemini_api_key TEXT DEFAULT ''",
+    "ALTER TABLE recruitment_automation_settings ADD COLUMN cv_scoring_mode TEXT DEFAULT 'legacy_generative'",
     'ALTER TABLE recruitment_automation_settings ADD COLUMN auto_screen_enabled INTEGER DEFAULT 1',
     'ALTER TABLE recruitment_automation_settings ADD COLUMN default_reject_current_students INTEGER DEFAULT 0',
     'ALTER TABLE recruitment_automation_settings ADD COLUMN default_min_hands_on_months INTEGER DEFAULT 0',
@@ -1257,6 +1258,160 @@ function normalizeRealApiKey(raw) {
 }
 
 /**
+ * Evaluates a candidate against a target JD using Google Gemini Decisions API (`gemini-decision-2`).
+ * Single prefill pass with zero output tokens — returns calibrated probabilities, rubric scores,
+ * recommendation choice, and risk flags.
+ */
+export async function scoreCandidateWithDecision2(env, candidate, job = null, { apiKey, effectivePrompt, fetchImpl = fetch } = {}) {
+  if (!apiKey || apiKey.startsWith('AQ.')) return null;
+
+  const scoreLevels = ['0', '20', '40', '60', '80', '100'];
+  const fitLevels = ['0', '10', '20', '30', '40', '50', '60', '70', '80', '90', '100'];
+
+  const criteriaSpec = [
+    ['location', 'Mức độ phù hợp về địa điểm / hình thức làm việc (0-100).'],
+    ['salary', 'Mức độ phù hợp giữa lương kỳ vọng và ngân sách vị trí (0-100).'],
+    ['industry', 'Mức độ phù hợp về ngành nghề / lĩnh vực (0-100).'],
+    ['job_title', 'Mức độ khớp chức danh / vai trò ứng tuyển (0-100).'],
+    ['experience_years', 'Mức độ đáp ứng số năm kinh nghiệm yêu cầu (0-100).'],
+    ['relevant_experience', 'Mức độ kinh nghiệm thực chiến đúng chuyên môn (0-100).'],
+    ['education', 'Mức độ phù hợp học vấn / bằng cấp / chứng chỉ (0-100).'],
+    ['skills', 'Mức độ đáp ứng bộ kỹ năng chuyên môn cốt lõi theo JD (0-100).'],
+  ];
+
+  const questions = {
+    fit_score: {
+      type: 'score',
+      instructions: 'Chấm điểm tổng thể mức độ phù hợp của ứng viên với JD (0 = hoàn toàn không phù hợp, 100 = cực kỳ phù hợp).',
+      levels: fitLevels,
+    },
+    recommendation: {
+      type: 'choice',
+      instructions: 'Đề xuất hành động tuyển dụng phù hợp nhất cho ứng viên này.',
+      options: ['Phỏng vấn ngay', 'Cân nhắc', 'Chưa phù hợp'],
+    },
+    education_status: {
+      type: 'choice',
+      instructions: 'Xác định tình trạng học vấn hiện tại của ứng viên.',
+      options: ['student', 'fresh_grad', 'graduated', 'unknown'],
+    },
+    has_relevant_experience: {
+      type: 'noul',
+      instructions: 'Ứng viên có kinh nghiệm thực chiến đúng chuyên môn của vị trí ứng tuyển không?',
+    },
+    is_current_student: {
+      type: 'noul',
+      instructions: 'Ứng viên hiện đang là sinh viên đại học/cao đẳng chưa tốt nghiệp phải không?',
+    },
+  };
+  for (const [key, desc] of criteriaSpec) {
+    questions[`crit_${key}`] = {
+      type: 'score',
+      instructions: desc,
+      levels: scoreLevels,
+    };
+  }
+
+  const res = await fetchImpl('https://generativelanguage.googleapis.com/v1beta/decisions', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'x-goog-api-key': apiKey,
+    },
+    body: JSON.stringify({
+      model: 'gemini-decision-2',
+      input: [{ type: 'text', text: String(effectivePrompt || '').slice(0, 32000) }],
+      questions,
+    }),
+    signal: AbortSignal.timeout(12000),
+  });
+
+  const rawText = await res.text();
+  if (!res.ok) {
+    let apiMsg = rawText.slice(0, 200);
+    try { apiMsg = JSON.parse(rawText)?.error?.message || apiMsg; } catch (_) {}
+    throw new Error(`Decision-2 HTTP ${res.status}: ${apiMsg}`);
+  }
+
+  const data = JSON.parse(rawText);
+  const ans = data?.answers || {};
+
+  const readScore = (a, levels, fallback = 50) => {
+    if (!a || typeof a !== 'object') return fallback;
+    const raw = a.expected_score ?? a.score ?? a.value;
+    if (Number.isFinite(Number(raw))) {
+      const n = Number(raw);
+      // If API returns normalized index (0..levels.length-1), scale to 0..100
+      if (levels && n >= 0 && n <= levels.length - 1 && Number(levels[levels.length - 1]) === 100 && !a.probabilities_by_label) {
+        if (n <= 10 && levels.length > 5 && raw !== 0) {
+          return Math.max(0, Math.min(100, Math.round((n / (levels.length - 1)) * 100)));
+        }
+      }
+      return Math.max(0, Math.min(100, Math.round(n)));
+    }
+    return fallback;
+  };
+  const readChoice = (a, options, fallback) => {
+    const val = a?.choice ?? a?.selected ?? a?.label ?? a?.top_option ?? '';
+    return options.includes(val) ? val : fallback;
+  };
+  const readProb = (a) => {
+    const p = a?.probability ?? a?.score ?? a?.value;
+    return Number.isFinite(Number(p)) ? Number(p) : null;
+  };
+
+  const fitScore = readScore(ans.fit_score, fitLevels, 50);
+  const recommendation = readChoice(
+    ans.recommendation,
+    ['Phỏng vấn ngay', 'Cân nhắc', 'Chưa phù hợp'],
+    fitScore >= 80 ? 'Phỏng vấn ngay' : fitScore >= 60 ? 'Cân nhắc' : 'Chưa phù hợp'
+  );
+  const eduRaw = readChoice(ans.education_status, ['student', 'fresh_grad', 'graduated', 'unknown'], 'unknown');
+  const studentProb = readProb(ans.is_current_student);
+  const educationStatus = studentProb !== null && studentProb >= 0.7 ? 'student' : eduRaw;
+  const relExpProb = readProb(ans.has_relevant_experience);
+  const hasRelevantExp = relExpProb !== null ? relExpProb >= 0.5 : null;
+
+  const criteriaScores = {};
+  for (const [key] of criteriaSpec) {
+    criteriaScores[key] = readScore(ans[`crit_${key}`], scoreLevels, fitScore);
+  }
+
+  const labelMap = {
+    location: 'Địa điểm',
+    salary: 'Ngân sách',
+    industry: 'Ngành nghề',
+    job_title: 'Chức danh',
+    experience_years: 'Năm KN',
+    relevant_experience: 'Thực chiến',
+    education: 'Học vấn',
+    skills: 'Kỹ năng',
+  };
+  const ranked = Object.entries(criteriaScores).sort((a, b) => b[1] - a[1]);
+  const topTwo = ranked.slice(0, 2).map(([k, v]) => `${labelMap[k]} (${v}%)`).join(', ');
+  const lowOne = ranked[ranked.length - 1];
+  const summary = `Gemini Decision 2 đánh giá ${fitScore}/100 (${recommendation}). Điểm mạnh: ${topTwo}. ${lowOne ? `Cần kiểm tra thêm: ${labelMap[lowOne[0]]} (${lowOne[1]}%).` : ''}${hasRelevantExp === false ? ' Chưa rõ kinh nghiệm thực chiến đúng chuyên môn.' : ''}`;
+
+  return {
+    fit_score: fitScore,
+    recommendation,
+    education_status: educationStatus,
+    has_relevant_experience: hasRelevantExp,
+    criteria_scores: criteriaScores,
+    summary: summary.trim(),
+    skills: [],
+    missing_skills: [],
+    evidence_highlights: [],
+    alt_position_suggested: '',
+    decision_meta: {
+      model: 'gemini-decision-2',
+      student_probability: studentProb,
+      relevant_experience_probability: relExpProb,
+    },
+  };
+}
+
+/**
  * Scores a candidate against the target job opening using Google Gemini API
  * (supports both AI Studio `AIza...` and Vertex AI Express `AQ....` keys)
  * with automatic fallback to Cloudflare Workers AI (`env.AI`) when Gemini is unconfigured or unavailable.
@@ -1354,8 +1509,31 @@ export async function scoreCandidateWithGemini(env, candidate, jobOpening = null
     ? `${prompt}\n\n--- NỘI DUNG CV (MARKDOWN TỪ CLOUDFLARE AI.toMarkdown) ---\n${cvMarkdownText}\nHãy đọc kỹ nội dung Markdown ở trên và trích dẫn nguyên văn các dòng quan trọng vào evidence_highlights.quote!`
     : prompt;
 
-  // 1. Primary: Google Gemini (supports both AI Studio AIza... and Vertex Express AQ.... keys)
-  if (apiKey) {
+  const scoringMode = ['decision_hybrid', 'decision_pure'].includes(settings.cv_scoring_mode)
+    ? settings.cv_scoring_mode
+    : 'legacy_generative';
+  let decisionResult = null;
+
+  // 0. Optional Primary: Google Gemini Decision 2 (Decisions API — calibrated scoring, 0 output tokens)
+  if (apiKey && !apiKey.startsWith('AQ.') && (scoringMode === 'decision_hybrid' || scoringMode === 'decision_pure')) {
+    try {
+      decisionResult = await scoreCandidateWithDecision2(env, candidate, job, {
+        apiKey,
+        effectivePrompt,
+        fetchImpl,
+      });
+      if (decisionResult && scoringMode === 'decision_pure') {
+        parsed = decisionResult;
+        usedModel = 'gemini-decision-2';
+      }
+    } catch (decErr) {
+      lastError = decErr?.message || String(decErr);
+      console.warn('[ai-score] gemini-decision-2 fallback:', lastError);
+    }
+  }
+
+  // 1. Primary (or Hybrid enrichment): Google Gemini (supports both AI Studio AIza... and Vertex Express AQ.... keys)
+  if (!parsed && apiKey) {
     const isVertexExpress = apiKey.startsWith('AQ.');
     const candidateModels = ['gemini-2.5-flash', 'gemini-2.0-flash', 'gemini-flash-latest'];
     const geminiParts = cvInlinePart ? [{ text: effectivePrompt }, cvInlinePart] : [{ text: effectivePrompt }];
@@ -1445,8 +1623,25 @@ export async function scoreCandidateWithGemini(env, candidate, jobOpening = null
     }
   }
 
+  if (!parsed && decisionResult) {
+    parsed = decisionResult;
+    usedModel = 'gemini-decision-2';
+  }
+
   if (!parsed) {
     return persistError(lastError || 'Chưa cấu hình GEMINI_API_KEY hợp lệ — vui lòng nhập khóa Gemini API ở tab Tự động hóa Gmail & n8n');
+  }
+
+  // In Hybrid mode, override calibrated scores/flags with authoritative Decision 2 outputs
+  if (decisionResult && parsed !== decisionResult) {
+    parsed.fit_score = decisionResult.fit_score;
+    parsed.recommendation = decisionResult.recommendation;
+    parsed.education_status = decisionResult.education_status;
+    if (decisionResult.has_relevant_experience !== null) {
+      parsed.has_relevant_experience = decisionResult.has_relevant_experience;
+    }
+    parsed.criteria_scores = { ...(parsed.criteria_scores || {}), ...(decisionResult.criteria_scores || {}) };
+    usedModel = usedModel ? `gemini-decision-2+${usedModel}` : 'gemini-decision-2';
   }
 
   let fitScore = Math.max(0, Math.min(100, Math.round(Number(parsed.fit_score ?? parsed.score ?? 0))));

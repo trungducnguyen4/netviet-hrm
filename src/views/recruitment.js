@@ -1010,6 +1010,27 @@ export async function renderRecruitment(el, me) {
                   : `<span style="padding:2px 8px;border-radius:999px;background:#FEF2F2;color:#DC2626;font-size:11px;font-weight:700;">⚠ Chưa cấu hình — Gemini sẽ báo lỗi</span>`}
               </label>
               <input id="auto-gemini-key" class="input" type="password" placeholder="AIzaSy... (Để trống nếu giữ nguyên hoặc dùng GEMINI_API_KEY của Worker)" style="width:100%;margin-top:4px;"/>
+
+              <div style="margin-top:10px;padding-top:10px;border-top:1px solid #E2E8F0;display:grid;gap:8px;">
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+                  <span style="font-size:12px;font-weight:700;color:#334155;">Chế độ chấm CV bằng <code>gemini-decision-2</code> (Decisions API)</span>
+                  <span id="cv-scoring-mode-badge" style="font-size:11px;font-weight:600;color:#64748B;">${settings.cv_scoring_mode === 'decision_hybrid' ? 'Đang bật: Phương án A (Hybrid)' : settings.cv_scoring_mode === 'decision_pure' ? 'Đang bật: Phương án B (Pure)' : 'Mặc định: Chế độ cũ'}</span>
+                </div>
+                <label class="rc-switch-row" style="display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 10px;border-radius:8px;border:1px solid ${settings.cv_scoring_mode === 'decision_hybrid' ? '#FDBA74' : '#E2E8F0'};background:${settings.cv_scoring_mode === 'decision_hybrid' ? '#FFF7ED' : '#FFFFFF'};cursor:pointer;">
+                  <div style="min-width:0;">
+                    <div style="font-size:12.5px;font-weight:700;color:#0F172A;">Phương án A — Hybrid (Decision-2 + Generative AI)</div>
+                    <div style="font-size:11.5px;color:#64748B;">Chấm điểm &amp; 8 tiêu chí bằng <code>gemini-decision-2</code>, bổ sung nhận xét/highlight bằng Gemini/Cloudflare AI.</div>
+                  </div>
+                  <input id="toggle-decision-hybrid" type="checkbox" role="switch" ${settings.cv_scoring_mode === 'decision_hybrid' ? 'checked' : ''} style="width:18px;height:18px;accent-color:#EE4D2D;flex-shrink:0;cursor:pointer;"/>
+                </label>
+                <label class="rc-switch-row" style="display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 10px;border-radius:8px;border:1px solid ${settings.cv_scoring_mode === 'decision_pure' ? '#FDBA74' : '#E2E8F0'};background:${settings.cv_scoring_mode === 'decision_pure' ? '#FFF7ED' : '#FFFFFF'};cursor:pointer;">
+                  <div style="min-width:0;">
+                    <div style="font-size:12.5px;font-weight:700;color:#0F172A;">Phương án B — Pure Decision-2 (Siêu nhanh, 0 output tokens)</div>
+                    <div style="font-size:11.5px;color:#64748B;">Chỉ gọi <code>gemini-decision-2</code> (~150ms), tự tạo tóm tắt tiếng Việt từ điểm &amp; xác suất (tối ưu bulk CV).</div>
+                  </div>
+                  <input id="toggle-decision-pure" type="checkbox" role="switch" ${settings.cv_scoring_mode === 'decision_pure' ? 'checked' : ''} style="width:18px;height:18px;accent-color:#EE4D2D;flex-shrink:0;cursor:pointer;"/>
+                </label>
+              </div>
             </div>
 
             <div style="display:flex;gap:18px;flex-wrap:wrap;padding:10px 12px;background:#F8FAFC;border-radius:10px;border:1px solid #E2E8F0;">
@@ -1113,10 +1134,48 @@ export async function renderRecruitment(el, me) {
         }
       });
 
+      const toggleHybrid = document.getElementById('toggle-decision-hybrid');
+      const togglePure = document.getElementById('toggle-decision-pure');
+      const syncDecisionToggleUI = () => {
+        const badge = document.getElementById('cv-scoring-mode-badge');
+        const hOn = Boolean(toggleHybrid?.checked);
+        const pOn = Boolean(togglePure?.checked);
+        const hRow = toggleHybrid?.closest('label');
+        const pRow = togglePure?.closest('label');
+        if (hRow) {
+          hRow.style.borderColor = hOn ? '#FDBA74' : '#E2E8F0';
+          hRow.style.background = hOn ? '#FFF7ED' : '#FFFFFF';
+        }
+        if (pRow) {
+          pRow.style.borderColor = pOn ? '#FDBA74' : '#E2E8F0';
+          pRow.style.background = pOn ? '#FFF7ED' : '#FFFFFF';
+        }
+        if (badge) {
+          badge.textContent = hOn
+            ? 'Đang bật: Phương án A (Hybrid)'
+            : pOn
+              ? 'Đang bật: Phương án B (Pure)'
+              : 'Mặc định: Chế độ cũ';
+        }
+      };
+      toggleHybrid?.addEventListener('change', () => {
+        if (toggleHybrid.checked && togglePure) togglePure.checked = false;
+        syncDecisionToggleUI();
+      });
+      togglePure?.addEventListener('change', () => {
+        if (togglePure.checked && toggleHybrid) toggleHybrid.checked = false;
+        syncDecisionToggleUI();
+      });
+
       document.getElementById('auto-settings-form')?.addEventListener('submit', async (e) => {
         e.preventDefault();
         const btn = document.getElementById('btn-save-auto');
         btn.disabled = true;
+        const cvScoringMode = toggleHybrid?.checked
+          ? 'decision_hybrid'
+          : togglePure?.checked
+            ? 'decision_pure'
+            : 'legacy_generative';
         try {
           await api.updateRecruitmentAutomation({
             provider: document.getElementById('auto-provider').value,
@@ -1126,6 +1185,7 @@ export async function renderRecruitment(el, me) {
             reply_to_email: document.getElementById('auto-reply-to').value.trim(),
             resend_api_key: document.getElementById('auto-resend-key')?.value.trim() || '',
             gemini_api_key: document.getElementById('auto-gemini-key')?.value.trim() || '',
+            cv_scoring_mode: cvScoringMode,
             auto_reply_enabled: document.getElementById('auto-reply-enabled').checked,
             auto_stage_email_enabled: document.getElementById('auto-stage-enabled').checked,
             subject_applied: document.getElementById('auto-subject-applied').value,
