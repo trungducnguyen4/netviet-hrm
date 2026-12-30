@@ -1577,6 +1577,9 @@ export async function handleRecruitmentRoutes(request, env, me, path, url, { bro
             : (env?.AI ? 'cloudflare_ai_fallback' : 'missing')),
         gemini_api_key_masked: settings.gemini_api_key ? maskSecret(settings.gemini_api_key) : '',
         gemini_api_key: '',
+        cv_scoring_mode: ['decision_hybrid', 'decision_pure', 'legacy_generative'].includes(settings.cv_scoring_mode)
+          ? settings.cv_scoring_mode
+          : 'legacy_generative',
         inbound_api_key: settings.inbound_api_key || '',
       },
     });
@@ -1613,10 +1616,13 @@ export async function handleRecruitmentRoutes(request, env, me, path, url, { bro
     const geminiApiKey = b.clear_gemini_api_key
       ? ''
       : (b.gemini_api_key && String(b.gemini_api_key).trim() !== '' ? String(b.gemini_api_key).trim() : (current.gemini_api_key || ''));
+    const cvScoringMode = ['decision_hybrid', 'decision_pure', 'legacy_generative'].includes(b.cv_scoring_mode)
+      ? b.cv_scoring_mode
+      : (current.cv_scoring_mode || 'legacy_generative');
 
     await env.DB.prepare(`
       UPDATE recruitment_automation_settings SET
-        provider = ?, webhook_url = ?, webhook_secret = ?, resend_api_key = ?, gemini_api_key = ?,
+        provider = ?, webhook_url = ?, webhook_secret = ?, resend_api_key = ?, gemini_api_key = ?, cv_scoring_mode = ?,
         sender_name = ?, sender_email = ?, reply_to_email = ?,
         auto_reply_enabled = ?, auto_stage_email_enabled = ?,
         auto_screen_enabled = ?, default_reject_current_students = ?, default_min_hands_on_months = ?,
@@ -1633,6 +1639,7 @@ export async function handleRecruitmentRoutes(request, env, me, path, url, { bro
       webhookSecret,
       resendApiKey,
       geminiApiKey,
+      cvScoringMode,
       String(b.sender_name ?? current.sender_name).trim(),
       String(b.sender_email ?? current.sender_email).trim(),
       String(b.reply_to_email ?? current.reply_to_email).trim(),
