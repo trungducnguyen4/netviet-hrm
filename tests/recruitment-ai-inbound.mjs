@@ -68,12 +68,12 @@ function createInboundMockD1() {
         if (norm.startsWith('INSERT INTO candidates') && norm.includes('external_message_id')) {
           const id = ++state.seq.candidates;
           const [
-            user_id, name, position, department, apply_date, source,
+            user_id, name, position, department, apply_date, source, stage,
             notes, email, phone, cv_url, expected_salary, experience_years,
             ai_summary, ai_fit_score, ai_skills, ai_recommendation, external_message_id,
           ] = stmt.params;
           state.candidates.push({
-            id, user_id, name, position, department, apply_date, source, stage: 'received',
+            id, user_id, name, position, department, apply_date, source, stage: stage || 'received',
             notes, email, phone, cv_url, expected_salary, experience_years,
             email_status: 'sent', ai_summary, ai_fit_score, ai_skills, ai_recommendation,
             external_message_id, application_code: '',
