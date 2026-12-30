@@ -54,5 +54,4 @@ Quy trình này phải được thực thi khép kín:
 1. Xuất báo cáo 4 Trụ Cột (Tests, Runtime, Visual [ảnh/video], Confidence).
 2. **AI REVIEW IN FRESH CONTEXT**: Chạy kiểm duyệt độc lập trên bản `git diff` để đảm bảo 0 lỗi hồi quy và 0 lỗ hổng bảo mật.
 3. Cập nhật artifact `walkthrough.md` (đính kèm Screenshots/Video & kết luận của Reviewer).
-4. **TỰ ĐỘNG COMMIT & PUSH**: Sau khi đã PASS cả 4 Trụ Cột và được Fresh-Context Reviewer `APPROVED`, AI BẮT BUỘC commit với conventional message và push trực tiếp lên repository (`origin main`).
-5. Điền nội dung báo cáo vào GitHub Pull Request description nếu tạo PR (theo mẫu `.github/PULL_REQUEST_TEMPLATE.md`).
+4. **MỞ PULL REQUEST & MERGE AN TOÀN**: Sau khi đã PASS cả 4 Trụ Cột và được Fresh-Context Reviewer `APPROVED`, AI commit với conventional message trên **feature/fix branch** (KHÔNG push trực tiếp lên `main`), push nhánh đó lên `origin`, và tạo Pull Request kèm đầy đủ báo cáo 4 Trụ Cột (theo mẫu `.github/PULL_REQUEST_TEMPLATE.md`). Chỉ merge vào `main` khi được người dùng xác nhận và các kiểm tra tự động đạt yêu cầu.
