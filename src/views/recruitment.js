@@ -143,7 +143,8 @@ export async function renderRecruitment(el, me) {
       .rc-top-actions { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
       .rc-top-summary { font-size:12.5px; color:#64748B; font-variant-numeric:tabular-nums; margin-right:4px; }
       .rc-sandbox-pill { display:inline-flex; align-items:center; gap:4px; height:24px; padding:0 10px; border-radius:999px; background:#FFFBEB; border:1px solid #FDE68A; color:#B45309; font-size:11.5px; font-weight:600; }
-      .rc-underline-tabs { display:flex; align-items:center; gap:20px; border-bottom:1px solid var(--border,#E2E8F0); margin-bottom:14px; overflow-x:auto; }
+      .rc-underline-tabs { display:flex; align-items:center; gap:20px; border-bottom:1px solid var(--border,#E2E8F0); margin-bottom:14px; overflow-x:auto; overflow-y:hidden; scrollbar-width:none; }
+      .rc-underline-tabs::-webkit-scrollbar { display:none; }
       .rc-underline-tab { position:relative; padding:9px 2px 10px; border:none; background:none; color:#64748B; font-size:13.5px; font-weight:600; cursor:pointer; white-space:nowrap; transition:color 0.12s; }
       .rc-underline-tab:hover { color:#0F172A; }
       .rc-underline-tab.active { color:#0F172A; font-weight:700; }
@@ -217,7 +218,7 @@ export async function renderRecruitment(el, me) {
         <button id="btn-copy-apply-link" class="rc-btn-outline" type="button" title="Copy link trang ứng tuyển công khai">${icon('link', 'xs')} <span>Link nộp đơn</span></button>
         <button id="btn-bulk-cv-test" class="rc-btn-outline" type="button">${icon('upload', 'xs')} <span>Nhập CV</span></button>
         <button id="btn-new-cand" class="btn-primary btn-sm" type="button" style="height:30px;">${icon('plus', 'xs')} <span>Thêm ứng viên</span></button>
-        ${canManageAll ? `<button id="btn-clear-all-cv" class="rc-btn-ghost-icon" type="button" style="color:#DC2626;border-color:#FECACA;background:#FEF2F2;" title="Xóa toàn bộ CV để reset test">${icon('trash', 'xs')}</button>` : ''}
+        ${canManageAll ? `<button id="btn-clear-all-cv" class="rc-btn-ghost-icon" type="button" style="color:#DC2626;border-color:#FECACA;background:#FEF2F2;" title="Xóa toàn bộ CV để reset test">${icon('trash2', 'xs')}</button>` : ''}
       </div>
     </div>
 
@@ -256,7 +257,7 @@ export async function renderRecruitment(el, me) {
     } finally {
       if (btn) {
         btn.disabled = false;
-        btn.innerHTML = `${icon('trash', 'xs')} <span>Xóa toàn bộ CV</span>`;
+        btn.innerHTML = icon('trash2', 'xs');
       }
     }
   });
@@ -480,13 +481,6 @@ export async function renderRecruitment(el, me) {
           </div>
         </div>
         <div class="rc-detail-actions">
-          <select id="detail-stage-select" class="input" style="height:30px;font-size:12.5px;padding:0 8px;border-radius:7px;width:auto;">
-            <option value="received" ${stNorm === 'received' && !isHired ? 'selected' : ''}>Chuyển vòng: Mới tiếp nhận</option>
-            <option value="interview1" ${stNorm === 'interview1' && !isHired ? 'selected' : ''}>Chuyển vòng: Phỏng vấn</option>
-            <option value="offer" ${stNorm === 'offer' && !isHired ? 'selected' : ''}>Chuyển vòng: Offer</option>
-            <option value="hired" ${isHired ? 'selected' : ''}>Chuyển vòng: Đã tuyển</option>
-            <option value="rejected" ${stNorm === 'rejected' ? 'selected' : ''}>Chuyển vòng: Từ chối</option>
-          </select>
           <button type="button" class="rc-btn-outline btn-detail-quick-stage" data-stage="interview1">Mời phỏng vấn</button>
           <button type="button" class="rc-btn-outline btn-detail-quick-stage" data-stage="rejected" style="color:#B91C1C;">Từ chối</button>
           <button type="button" class="rc-btn-ghost-icon" id="btn-detail-more" title="Thao tác khác">${icon('moreHorizontal', 'sm')}</button>
@@ -518,7 +512,7 @@ export async function renderRecruitment(el, me) {
 
     const changeStage = async (nextStage) => {
       try {
-        await api.updateCandidateStage(cand.id, nextStage);
+        await api.updateCandidate(cand.id, { stage: nextStage });
         toast('Đã cập nhật trạng thái ứng viên!', 'success');
         allCandidates = [];
         await loadCandidates(true);
@@ -527,7 +521,6 @@ export async function renderRecruitment(el, me) {
       }
     };
 
-    document.getElementById('detail-stage-select')?.addEventListener('change', (e) => changeStage(e.target.value));
     pane.querySelectorAll('.btn-detail-quick-stage').forEach(btn => {
       btn.addEventListener('click', () => {
         const nextStage = btn.dataset.stage;
