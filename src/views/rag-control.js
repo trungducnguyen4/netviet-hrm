@@ -455,6 +455,9 @@ export async function render(el, me) {
             <button type="button" id="btn-rag-chat-reload" class="btn-secondary btn-sm" style="height:32px;">Tải lại</button>
           </div>
         </div>
+        <div id="rag-telemetry-kpis" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;margin-bottom:14px;">
+          <div style="padding:10px 12px;border:1px solid #E2E8F0;border-radius:10px;background:#F8FAFC;font-size:12px;color:#64748B;">Đang tổng hợp LLMOps Telemetry...</div>
+        </div>
         <div id="rag-chat-logs-wrap" style="overflow-x:auto;">
           <div style="font-size:12.5px;color:#94A3B8;padding:8px 0;">Đang tải lịch sử chat AI...</div>
         </div>
@@ -550,10 +553,46 @@ export async function render(el, me) {
     renderDocs();
 
     const chatLogsWrap = el.querySelector('#rag-chat-logs-wrap');
+    const telemetryKpisWrap = el.querySelector('#rag-telemetry-kpis');
     const chatSearchEl = el.querySelector('#rag-chat-search');
     const chatRangeEl = el.querySelector('#rag-chat-range');
     let chatPage = 1;
     const chatPageSize = 15;
+
+    const loadTelemetrySummary = async () => {
+      if (!telemetryKpisWrap) return;
+      try {
+        const range = String(chatRangeEl?.value || 'all');
+        const res = await api.get(`/api/ai/admin/telemetry-summary?range=${encodeURIComponent(range)}`);
+        const s = res?.summary;
+        if (!s) return;
+        const fmtNum = (n) => Number(n || 0).toLocaleString('vi-VN');
+        const ret = s.retrieval || {};
+        const lat = s.latency || {};
+        const cost = s.cost || {};
+        const tok = s.tokens || {};
+        telemetryKpisWrap.innerHTML = `
+          <div style="padding:11px 13px;border:1px solid #E2E8F0;border-radius:10px;background:#FFFFFF;">
+            <div style="font-size:11px;font-weight:700;color:#64748B;text-transform:uppercase;letter-spacing:0.03em;">Chi phí Token (Production)</div>
+            <div style="font-size:19px;font-weight:800;color:#0F172A;margin-top:4px;font-variant-numeric:tabular-nums;">${fmtNum(cost.vnd)} đ <span style="font-size:11.5px;font-weight:600;color:#64748B;">($${Number(cost.usd || 0).toFixed(4)})</span></div>
+            <div style="font-size:11.5px;color:#64748B;margin-top:3px;font-variant-numeric:tabular-nums;">${fmtNum(tok.total)} tok (${fmtNum(tok.prompt)} in · ${fmtNum(tok.completion)} out · ${fmtNum(tok.embedding)} emb)</div>
+          </div>
+          <div style="padding:11px 13px;border:1px solid #E2E8F0;border-radius:10px;background:#FFFFFF;">
+            <div style="font-size:11px;font-weight:700;color:#64748B;text-transform:uppercase;letter-spacing:0.03em;">Độ trễ P50 / P95</div>
+            <div style="font-size:19px;font-weight:800;color:#0F172A;margin-top:4px;font-variant-numeric:tabular-nums;">${lat.total_p50_ms}ms <span style="font-size:12px;font-weight:600;color:#64748B;">/ P95 ${lat.total_p95_ms}ms</span></div>
+            <div style="font-size:11.5px;color:#64748B;margin-top:3px;font-variant-numeric:tabular-nums;">RAG P50: ${lat.retrieval_p50_ms}ms · TTFT P50: ${lat.ttft_p50_ms}ms · ${fmtNum(s.total_requests)} lượt</div>
+          </div>
+          <div style="padding:11px 13px;border:1px solid #E2E8F0;border-radius:10px;background:#FFFFFF;">
+            <div style="font-size:11px;font-weight:700;color:#64748B;text-transform:uppercase;letter-spacing:0.03em;">Độ chính xác Tài liệu RAG</div>
+            <div style="font-size:19px;font-weight:800;color:${(ret.hit_rate_pct ?? 100) >= 85 ? '#047857' : '#B45309'};margin-top:4px;font-variant-numeric:tabular-nums;">${ret.hit_rate_pct ?? 100}% <span style="font-size:11.5px;font-weight:600;color:#64748B;">Hit Rate</span></div>
+            <div style="font-size:11.5px;color:#64748B;margin-top:3px;font-variant-numeric:tabular-nums;">Yếu: ${ret.low_confidence_count || 0} · Rỗng: ${ret.empty_count || 0}${ret.admin_accuracy_pct !== null && ret.admin_accuracy_pct !== undefined ? ` · Admin chấm đúng: <strong>${ret.admin_accuracy_pct}%</strong> (${ret.admin_verified_count})` : ''}</div>
+          </div>
+        `;
+      } catch (_) {
+        telemetryKpisWrap.innerHTML = '';
+      }
+    };
+
     const loadAdminChatLogs = async () => {
       if (!chatLogsWrap) return;
       chatLogsWrap.innerHTML = '<div style="font-size:12.5px;color:#94A3B8;padding:8px 0;">Đang tải lịch sử chat AI...</div>';
@@ -561,7 +600,7 @@ export async function render(el, me) {
         const q = String(chatSearchEl?.value || '').trim();
         const range = String(chatRangeEl?.value || 'all');
         const url = `/api/ai/admin/chat-logs?page=${chatPage}&page_size=${chatPageSize}&range=${encodeURIComponent(range)}${q ? `&q=${encodeURIComponent(q)}` : ''}`;
-        const res = await api.get(url);
+        const [res] = await Promise.all([api.get(url), loadTelemetrySummary()]);
         const logs = res?.logs || [];
         const total = Number(res?.total || logs.length);
         const totalPages = Math.max(1, Number(res?.total_pages || 1));
@@ -570,33 +609,56 @@ export async function render(el, me) {
           chatLogsWrap.innerHTML = '<div style="font-size:12.5px;color:#94A3B8;padding:10px 0;">Chưa có lịch sử chat AI nào khớp bộ lọc.</div>';
           return;
         }
+        const renderRetrievalBadge = (l) => {
+          const st = String(l.retrieval_status || 'ok');
+          const cnt = Number(l.retrieved_chunk_count || 0);
+          const top = Number(l.top_chunk_score || 0);
+          if (st === 'skipped_non_rag') return '<span style="padding:1px 7px;border-radius:999px;background:#F1F5F9;color:#64748B;font-size:10.5px;font-weight:600;">Non-RAG</span>';
+          if (st === 'empty') return '<span style="padding:1px 7px;border-radius:999px;background:#FEF2F2;color:#DC2626;font-size:10.5px;font-weight:700;">0 chunks</span>';
+          if (st === 'low_confidence') return `<span style="padding:1px 7px;border-radius:999px;background:#FFFBEB;color:#B45309;font-size:10.5px;font-weight:700;">Yếu · ${cnt}ch (${top.toFixed(2)})</span>`;
+          return `<span style="padding:1px 7px;border-radius:999px;background:#ECFDF5;color:#047857;font-size:10.5px;font-weight:700;">${cnt}ch · top ${top.toFixed(2)}</span>`;
+        };
         chatLogsWrap.innerHTML = `
           <table style="width:100%;border-collapse:collapse;font-size:12.5px;">
             <thead>
               <tr style="background:#F8FAFC;border-bottom:1px solid #E2E8F0;text-align:left;">
                 <th style="padding:8px 10px;white-space:nowrap;">Thời gian</th>
                 <th style="padding:8px 10px;white-space:nowrap;">Nhân viên</th>
-                <th style="padding:8px 10px;min-width:200px;">Câu hỏi</th>
-                <th style="padding:8px 10px;min-width:260px;">Phản hồi AI</th>
-                <th style="padding:8px 10px;white-space:nowrap;">Model / Token</th>
+                <th style="padding:8px 10px;min-width:190px;">Câu hỏi</th>
+                <th style="padding:8px 10px;min-width:220px;">Phản hồi AI</th>
+                <th style="padding:8px 10px;white-space:nowrap;">Tài liệu RAG</th>
+                <th style="padding:8px 10px;white-space:nowrap;">Token / Chi phí / Độ trễ</th>
               </tr>
             </thead>
             <tbody>
-              ${logs.map(l => `
+              ${logs.map(l => {
+                const verdict = String(l.admin_retrieval_verdict || '');
+                const totalTok = Number(l.prompt_tokens || 0) + Number(l.completion_tokens || 0) + Number(l.embedding_tokens || 0);
+                const costVnd = Number(l.estimated_cost_vnd || 0);
+                return `
                 <tr style="border-bottom:1px solid #F1F5F9;vertical-align:top;">
                   <td style="padding:8px 10px;color:#64748B;white-space:nowrap;font-variant-numeric:tabular-nums;">${esc(String(l.created_at || '').slice(0, 19).replace('T', ' '))}</td>
                   <td style="padding:8px 10px;white-space:nowrap;">
                     <div style="font-weight:700;color:#0F172A;">${esc(l.full_name || `User #${l.user_id}`)}</div>
                     <div style="font-size:11px;color:#64748B;">${esc(l.employee_code || '—')} · ${esc(l.department || '—')}</div>
                   </td>
-                  <td style="padding:8px 10px;color:#0F172A;max-width:280px;word-break:break-word;">${esc(String(l.query_text || '').slice(0, 300))}</td>
-                  <td style="padding:8px 10px;color:#334155;max-width:360px;word-break:break-word;">${esc(String(l.response_text || '').slice(0, 320))}${String(l.response_text || '').length > 320 ? '…' : ''}</td>
-                  <td style="padding:8px 10px;white-space:nowrap;color:#64748B;font-size:11.5px;">
-                    <div><strong>${esc(l.provider || '—')}</strong></div>
-                    <div>${Number(l.prompt_tokens || 0) + Number(l.completion_tokens || 0)} tok · ${Number(l.total_latency_ms || 0)}ms</div>
+                  <td style="padding:8px 10px;color:#0F172A;max-width:240px;word-break:break-word;">${esc(String(l.query_text || '').slice(0, 260))}</td>
+                  <td style="padding:8px 10px;color:#334155;max-width:300px;word-break:break-word;">${esc(String(l.response_text || '').slice(0, 260))}${String(l.response_text || '').length > 260 ? '…' : ''}</td>
+                  <td style="padding:8px 10px;white-space:nowrap;">
+                    <div style="margin-bottom:5px;">${renderRetrievalBadge(l)}</div>
+                    <div style="display:inline-flex;gap:4px;">
+                      <button type="button" class="btn-rag-verdict" data-id="${esc(l.id)}" data-verdict="relevant" style="height:22px;padding:0 7px;border-radius:6px;border:1px solid ${verdict === 'relevant' ? '#10B981' : '#E2E8F0'};background:${verdict === 'relevant' ? '#ECFDF5' : '#fff'};color:${verdict === 'relevant' ? '#047857' : '#475569'};font-size:11px;font-weight:600;cursor:pointer;">Đúng</button>
+                      <button type="button" class="btn-rag-verdict" data-id="${esc(l.id)}" data-verdict="irrelevant" style="height:22px;padding:0 7px;border-radius:6px;border:1px solid ${verdict === 'irrelevant' ? '#EF4444' : '#E2E8F0'};background:${verdict === 'irrelevant' ? '#FEF2F2' : '#fff'};color:${verdict === 'irrelevant' ? '#DC2626' : '#475569'};font-size:11px;font-weight:600;cursor:pointer;">Sai</button>
+                    </div>
+                  </td>
+                  <td style="padding:8px 10px;white-space:nowrap;color:#64748B;font-size:11.5px;font-variant-numeric:tabular-nums;">
+                    <div><strong>${esc(l.provider || '—')}</strong> · ${esc(String(l.model_name || '').slice(0, 22))}</div>
+                    <div>${totalTok.toLocaleString('vi-VN')} tok · <strong>${costVnd.toLocaleString('vi-VN')} đ</strong></div>
+                    <div style="font-size:10.5px;color:#94A3B8;">RAG ${Number(l.retrieval_latency_ms || 0)}ms · TTFT ${Number(l.ttft_ms || 0)}ms · Total ${Number(l.total_latency_ms || 0)}ms</div>
                   </td>
                 </tr>
-              `).join('')}
+              `;
+              }).join('')}
             </tbody>
           </table>
           <div style="position:sticky;bottom:0;z-index:5;background:#fff;border-top:1px solid #E2E8F0;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 4px;margin-top:6px;font-size:12px;color:#64748B;">
@@ -607,6 +669,19 @@ export async function render(el, me) {
             </div>
           </div>
         `;
+        chatLogsWrap.querySelectorAll('.btn-rag-verdict').forEach(btn => {
+          btn.addEventListener('click', async () => {
+            const id = btn.dataset.id;
+            const verdict = btn.dataset.verdict;
+            try {
+              await api.patch(`/api/ai/admin/chat-logs/${encodeURIComponent(id)}/retrieval-verdict`, { verdict });
+              toast(verdict === 'relevant' ? 'Đã đánh dấu: Tài liệu RAG đúng' : 'Đã đánh dấu: Tài liệu RAG sai', 'success');
+              loadAdminChatLogs();
+            } catch (err) {
+              toast(err?.message || 'Lỗi lưu đánh giá tài liệu', 'error');
+            }
+          });
+        });
         chatLogsWrap.querySelector('#rag-chat-prev')?.addEventListener('click', () => { if (chatPage > 1) { chatPage -= 1; loadAdminChatLogs(); } });
         chatLogsWrap.querySelector('#rag-chat-next')?.addEventListener('click', () => { if (chatPage < totalPages) { chatPage += 1; loadAdminChatLogs(); } });
       } catch (err) {

@@ -5,10 +5,13 @@
 
 // Model Pricing (per 1,000,000 tokens in USD)
 const MODEL_PRICING = {
-  'llama-3.3-70b': { input: 0.15, output: 0.60 },
+  'llama-3.3-70b': { input: 0.29, output: 2.25 },
   'llama-3.1-8b': { input: 0.05, output: 0.15 },
+  'gemini-2.5-flash': { input: 0.15, output: 0.60 },
   'gemini-2.0-flash': { input: 0.10, output: 0.40 },
   'gemini-1.5-flash': { input: 0.075, output: 0.30 },
+  'gemini-decision-2': { input: 0.10, output: 0.00 },
+  'bge-m3': { input: 0.012, output: 0.00 },
   'gpt-4o-mini': { input: 0.15, output: 0.60 },
   'gpt-4o': { input: 2.50, output: 10.00 },
   'edge-local': { input: 0.0, output: 0.0 },
@@ -86,6 +89,24 @@ export async function ensureAiSchema(env) {
       );
     `);
     await env.DB.exec('CREATE INDEX IF NOT EXISTS idx_ai_logs_user_created ON ai_generation_logs(user_id, created_at DESC)');
+    // Idempotent LLMOps telemetry & retrieval evaluation columns
+    const aiLogAlterCols = [
+      'ALTER TABLE ai_generation_logs ADD COLUMN retrieval_latency_ms INTEGER DEFAULT 0',
+      'ALTER TABLE ai_generation_logs ADD COLUMN llm_latency_ms INTEGER DEFAULT 0',
+      'ALTER TABLE ai_generation_logs ADD COLUMN embedding_tokens INTEGER DEFAULT 0',
+      'ALTER TABLE ai_generation_logs ADD COLUMN estimated_cost_vnd INTEGER DEFAULT 0',
+      "ALTER TABLE ai_generation_logs ADD COLUMN token_source TEXT DEFAULT 'estimated'",
+      'ALTER TABLE ai_generation_logs ADD COLUMN top_chunk_score REAL DEFAULT 0',
+      'ALTER TABLE ai_generation_logs ADD COLUMN retrieved_chunk_count INTEGER DEFAULT 0',
+      "ALTER TABLE ai_generation_logs ADD COLUMN retrieval_status TEXT DEFAULT 'ok'",
+      'ALTER TABLE ai_generation_logs ADD COLUMN citation_matched INTEGER DEFAULT 0',
+      "ALTER TABLE ai_generation_logs ADD COLUMN admin_retrieval_verdict TEXT DEFAULT ''",
+      "ALTER TABLE ai_generation_logs ADD COLUMN admin_retrieval_note TEXT DEFAULT ''",
+    ];
+    for (const sql of aiLogAlterCols) {
+      try { await env.DB.exec(sql); } catch (_) {}
+    }
+    try { await env.DB.exec('CREATE INDEX IF NOT EXISTS idx_ai_logs_created_status ON ai_generation_logs(created_at DESC, retrieval_status)'); } catch (_) {}
   } catch (err) {
     console.error('ensureAiSchema failed', err);
   }
@@ -232,17 +253,24 @@ export function estimateTokens(text) {
 /**
  * Calculate cost in USD and VND
  */
-export function calculateCost(provider, modelName, promptTokens, completionTokens) {
+export function calculateCost(provider, modelName, promptTokens, completionTokens, embeddingTokens = 0) {
+  const m = String(modelName || '').toLowerCase();
   let key = 'edge-local';
-  if (modelName.includes('llama-3.3')) key = 'llama-3.3-70b';
-  else if (modelName.includes('llama-3.1')) key = 'llama-3.1-8b';
-  else if (modelName.includes('gemini-2.0')) key = 'gemini-2.0-flash';
-  else if (modelName.includes('gemini-1.5')) key = 'gemini-1.5-flash';
-  else if (modelName.includes('gpt-4o-mini')) key = 'gpt-4o-mini';
-  else if (modelName.includes('gpt-4o')) key = 'gpt-4o';
+  if (m.includes('gemini-decision-2')) key = 'gemini-decision-2';
+  else if (m.includes('gemini-2.5')) key = 'gemini-2.5-flash';
+  else if (m.includes('gemini-2.0') || m.includes('gemini-flash')) key = 'gemini-2.0-flash';
+  else if (m.includes('gemini-1.5')) key = 'gemini-1.5-flash';
+  else if (m.includes('llama-3.3')) key = 'llama-3.3-70b';
+  else if (m.includes('llama-3.1')) key = 'llama-3.1-8b';
+  else if (m.includes('bge-m3')) key = 'bge-m3';
+  else if (m.includes('gpt-4o-mini')) key = 'gpt-4o-mini';
+  else if (m.includes('gpt-4o')) key = 'gpt-4o';
 
   const pricing = MODEL_PRICING[key] || MODEL_PRICING['edge-local'];
-  const costUsd = (promptTokens / 1_000_000) * pricing.input + (completionTokens / 1_000_000) * pricing.output;
+  const embPricing = MODEL_PRICING['bge-m3'];
+  const costUsd = (Number(promptTokens || 0) / 1_000_000) * pricing.input
+    + (Number(completionTokens || 0) / 1_000_000) * pricing.output
+    + (Number(embeddingTokens || 0) / 1_000_000) * embPricing.input;
   const costVnd = costUsd * USD_TO_VND;
 
   return {
@@ -829,12 +857,19 @@ export async function logAiInteraction(env, logData) {
   if (!env || !env.DB) return;
   try {
     const id = logData.id || `req_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    const costUsd = Number(logData.estimatedCostUsd || 0.0);
+    const costVnd = logData.estimatedCostVnd !== undefined
+      ? Math.round(Number(logData.estimatedCostVnd || 0))
+      : Math.round(costUsd * USD_TO_VND);
     await env.DB.prepare(`
       INSERT INTO ai_generation_logs (
         id, user_id, conversation_id, session_role, query_text, response_text,
-        provider, model_name, prompt_tokens, completion_tokens, estimated_cost_usd,
-        ttft_ms, total_latency_ms, retrieved_chunks_json, tools_called_json
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        provider, model_name, prompt_tokens, completion_tokens, embedding_tokens,
+        estimated_cost_usd, estimated_cost_vnd, token_source,
+        retrieval_latency_ms, ttft_ms, llm_latency_ms, total_latency_ms,
+        top_chunk_score, retrieved_chunk_count, retrieval_status, citation_matched,
+        retrieved_chunks_json, tools_called_json
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).bind(
       id,
       Number(logData.userId || 1),
@@ -846,9 +881,18 @@ export async function logAiInteraction(env, logData) {
       logData.modelName || 'default',
       Number(logData.promptTokens || 0),
       Number(logData.completionTokens || 0),
-      Number(logData.estimatedCostUsd || 0.0),
-      Number(logData.ttftMs || 0),
-      Number(logData.totalLatencyMs || 0),
+      Number(logData.embeddingTokens || 0),
+      costUsd,
+      costVnd,
+      String(logData.tokenSource || 'estimated'),
+      Math.max(0, Math.round(Number(logData.retrievalLatencyMs || 0))),
+      Math.max(0, Math.round(Number(logData.ttftMs || 0))),
+      Math.max(0, Math.round(Number(logData.llmLatencyMs || 0))),
+      Math.max(0, Math.round(Number(logData.totalLatencyMs || 0))),
+      Number(Number(logData.topChunkScore || 0).toFixed(4)),
+      Math.max(0, Math.round(Number(logData.retrievedChunkCount || 0))),
+      String(logData.retrievalStatus || 'ok'),
+      Math.max(0, Math.round(Number(logData.citationMatched || 0))),
       logData.retrievedChunksJson ? JSON.stringify(logData.retrievedChunksJson) : null,
       logData.toolsCalledJson ? JSON.stringify(logData.toolsCalledJson) : null
     ).run();

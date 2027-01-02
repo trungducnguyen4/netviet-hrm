@@ -220,9 +220,13 @@ export async function hybridSearch(env, {
   minConfidence = 0.15,
   me = null
 }) {
-  if (!env || !env.DB || !query) return { results: [], contextText: '', citations: [] };
+  const searchStart = Date.now();
+  if (!env || !env.DB || !query) {
+    return { results: [], contextText: '', citations: [], retrievalLatencyMs: 0, embeddingTokens: 0, topScore: 0 };
+  }
 
   const cleanQuery = String(query).trim();
+  const embeddingTokens = estimateTokens(cleanQuery);
   const queryVector = await calcEmbedding(env, cleanQuery);
 
   // Fetch candidate chunks from D1 with Document-Level Authorization (SEC-006)
@@ -266,7 +270,14 @@ export async function hybridSearch(env, {
   const { results: rawChunks = [] } = await (binds.length ? stmt.bind(...binds) : stmt).all();
 
   if (rawChunks.length === 0) {
-    return { results: [], contextText: '', citations: [] };
+    return {
+      results: [],
+      contextText: '',
+      citations: [],
+      retrievalLatencyMs: Date.now() - searchStart,
+      embeddingTokens,
+      topScore: 0,
+    };
   }
 
   // 1. Vector Scoring
@@ -335,6 +346,9 @@ export async function hybridSearch(env, {
     contextParts.push(`[${citationIndex}] Nguồn: "${c.doc_title}" - ${c.section_title}\nNội dung: ${c.content}`);
   });
 
+  const retrievalLatencyMs = Date.now() - searchStart;
+  const topScore = citations.length ? Math.max(...citations.map(c => Number(c.confidenceScore || 0))) : 0;
+
   return {
     results: sortedCandidates.map(c => ({
       id: c.chunk.id,
@@ -347,7 +361,10 @@ export async function hybridSearch(env, {
       combinedScore: c.rrfScore
     })),
     contextText: contextParts.join('\n\n'),
-    citations
+    citations,
+    retrievalLatencyMs,
+    embeddingTokens,
+    topScore: Number(topScore.toFixed(4)),
   };
 }
 
