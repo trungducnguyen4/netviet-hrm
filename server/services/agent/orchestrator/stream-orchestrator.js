@@ -8,6 +8,7 @@
 import { chatCompletionStream, streamPacedText, estimateTokens, maskPII } from '../../ai-gateway.service.js';
 import { hybridSearch } from '../../rag.service.js';
 import { logAiInteraction } from './telemetry-logger.js';
+import { evaluateOnlineRetrieval, emitProductionAiLog } from '../../ai-telemetry.service.js';
 import { resolveUserPersona } from '../personas/persona-resolver.js';
 import { buildPersonaSystemPrompt, isOutOfScopeQuery, OUT_OF_SCOPE_REFUSAL } from '../personas/index.js';
 import { getToolsForPersona } from '../tools/tool-registry.js';
@@ -568,9 +569,22 @@ export async function runCopilotTurnStream(env, {
     cleanContent = groundingCheck.text;
   }
 
-  // 5. Step 5: Save Telemetry Log to Database (LLMOps)
-  await logAiInteraction(env, {
+  // 5. Step 5: Evaluate online retrieval quality, save D1 telemetry & emit structured production log
+  const retrievalLatencyMs = Number(ragResult.retrievalLatencyMs || 0);
+  const embeddingTokens = Number(ragResult.embeddingTokens || 0);
+  const llmLatencyMs = Math.max(0, totalTimeMs - retrievalLatencyMs);
+  const retrievalEval = evaluateOnlineRetrieval({
+    query,
+    retrievedChunks: ragResult.results,
+    citations: ragResult.citations,
+    responseText: cleanContent,
+    isRagRequired: !toolNameCalled,
+  });
+  const streamPromptTokens = completionInfo?.tokens?.prompt || estimateTokens(query);
+  const streamCompletionTokens = completionInfo?.tokens?.completion || estimateTokens(cleanContent);
+  const logPayload = {
     id: reqId,
+    requestId: reqId,
     userId: me.id,
     conversationId,
     sessionRole: me.role || 'employee',
@@ -578,20 +592,32 @@ export async function runCopilotTurnStream(env, {
     responseText: cleanContent,
     provider: completionInfo?.provider || 'edge-local',
     modelName: completionInfo?.model || 'edge-heuristic-v1',
-    promptTokens: completionInfo?.tokens?.prompt || estimateTokens(query),
-    completionTokens: completionInfo?.tokens?.completion || estimateTokens(cleanContent),
+    promptTokens: streamPromptTokens,
+    completionTokens: streamCompletionTokens,
+    embeddingTokens,
     estimatedCostUsd: completionInfo?.cost?.costUsd || 0,
+    estimatedCostVnd: completionInfo?.cost?.costVnd || 0,
+    tokenSource: completionInfo?.tokens?.source || 'estimated',
+    retrievalLatencyMs,
     ttftMs: trueTtftMs,
+    llmLatencyMs,
     totalLatencyMs: totalTimeMs,
+    topChunkScore: retrievalEval.topChunkScore,
+    retrievedChunkCount: retrievalEval.retrievedChunkCount,
+    retrievalStatus: retrievalEval.retrievalStatus,
+    citationMatched: retrievalEval.citationMatched,
     retrievedChunksJson: ragResult.results.map(r => ({
       docTitle: r.docTitle,
       section: r.section,
+      snippet: String(r.content || '').slice(0, 220),
       vectorScore: Number(r.vectorScore.toFixed(3)),
       keywordScore: Number(r.keywordScore.toFixed(3)),
       combinedScore: Number(r.combinedScore.toFixed(4))
     })),
     toolsCalledJson: toolNameCalled ? [{ name: toolNameCalled, args: toolData }] : null
-  });
+  };
+  await logAiInteraction(env, logPayload);
+  emitProductionAiLog(logPayload);
 
   await onEvent('done', {
     requestId: reqId,
@@ -602,11 +628,16 @@ export async function runCopilotTurnStream(env, {
     telemetry: {
       provider: completionInfo?.provider || 'edge-local',
       model: completionInfo?.model || 'edge-heuristic-v1',
-      tokens: completionInfo?.tokens || { prompt: estimateTokens(query), completion: estimateTokens(cleanContent), total: estimateTokens(query) + estimateTokens(cleanContent) },
+      tokens: completionInfo?.tokens || { prompt: streamPromptTokens, completion: streamCompletionTokens, embedding: embeddingTokens, total: streamPromptTokens + streamCompletionTokens },
       cost: completionInfo?.cost || { costUsd: 0, costVnd: 0 },
+      retrievalLatencyMs,
       ttftMs: trueTtftMs,
+      llmLatencyMs,
       latencyMs: totalTimeMs,
       retrievedChunkCount: ragResult.results.length,
+      topChunkScore: retrievalEval.topChunkScore,
+      retrievalStatus: retrievalEval.retrievalStatus,
+      citationMatched: retrievalEval.citationMatched,
       debugErrors: isPrivileged ? (completionInfo?.debugErrors || []) : undefined
     }
   });

@@ -6,6 +6,7 @@
 import { chatCompletion, estimateTokens, maskPII } from '../../ai-gateway.service.js';
 import { hybridSearch } from '../../rag.service.js';
 import { logAiInteraction } from './telemetry-logger.js';
+import { evaluateOnlineRetrieval, emitProductionAiLog } from '../../ai-telemetry.service.js';
 import { resolveUserPersona } from '../personas/persona-resolver.js';
 import { buildPersonaSystemPrompt } from '../personas/index.js';
 import { getToolsForPersona } from '../tools/tool-registry.js';
@@ -521,9 +522,20 @@ export async function runCopilotTurn(env, {
     cleanContent = groundingCheck.text;
   }
 
-  // 5. Step 5: Save Telemetry Log to Database (LLMOps)
-  await logAiInteraction(env, {
+  // 5. Step 5: Evaluate online retrieval quality, save D1 telemetry & emit structured production log
+  const retrievalLatencyMs = Number(ragResult.retrievalLatencyMs || 0);
+  const embeddingTokens = Number(ragResult.embeddingTokens || 0);
+  const llmLatencyMs = Math.max(0, totalTimeMs - retrievalLatencyMs);
+  const retrievalEval = evaluateOnlineRetrieval({
+    query,
+    retrievedChunks: ragResult.results,
+    citations: ragResult.citations,
+    responseText: cleanContent,
+    isRagRequired: !toolNameCalled,
+  });
+  const logPayload = {
     id: reqId,
+    requestId: reqId,
     userId: me.id,
     conversationId,
     sessionRole: me.role || 'employee',
@@ -533,18 +545,30 @@ export async function runCopilotTurn(env, {
     modelName: completion.model,
     promptTokens: completion.tokens.prompt,
     completionTokens: completion.tokens.completion,
+    embeddingTokens,
     estimatedCostUsd: completion.cost.costUsd,
+    estimatedCostVnd: completion.cost.costVnd,
+    tokenSource: completion.tokens?.source || 'estimated',
+    retrievalLatencyMs,
     ttftMs: Math.round(totalTimeMs * 0.4),
+    llmLatencyMs,
     totalLatencyMs: totalTimeMs,
+    topChunkScore: retrievalEval.topChunkScore,
+    retrievedChunkCount: retrievalEval.retrievedChunkCount,
+    retrievalStatus: retrievalEval.retrievalStatus,
+    citationMatched: retrievalEval.citationMatched,
     retrievedChunksJson: ragResult.results.map(r => ({
       docTitle: r.docTitle,
       section: r.section,
+      snippet: String(r.content || '').slice(0, 220),
       vectorScore: Number(r.vectorScore.toFixed(3)),
       keywordScore: Number(r.keywordScore.toFixed(3)),
       combinedScore: Number(r.combinedScore.toFixed(4))
     })),
     toolsCalledJson: toolNameCalled ? [{ name: toolNameCalled, args: toolData }] : null
-  });
+  };
+  await logAiInteraction(env, logPayload);
+  emitProductionAiLog(logPayload);
 
   return {
     requestId: reqId,
@@ -555,10 +579,15 @@ export async function runCopilotTurn(env, {
     telemetry: {
       provider: completion.provider,
       model: completion.model,
-      tokens: completion.tokens,
+      tokens: { ...completion.tokens, embedding: embeddingTokens },
       cost: completion.cost,
+      retrievalLatencyMs,
+      llmLatencyMs,
       latencyMs: totalTimeMs,
       retrievedChunkCount: ragResult.results.length,
+      topChunkScore: retrievalEval.topChunkScore,
+      retrievalStatus: retrievalEval.retrievalStatus,
+      citationMatched: retrievalEval.citationMatched,
       debugErrors: isPrivileged ? (completion.debugErrors || []) : undefined
     }
   };

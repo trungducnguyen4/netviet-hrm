@@ -4,7 +4,8 @@
 import { json, err } from '../lib/response.js';
 import { runCopilotTurn, runCopilotTurnStream, safeBroadcast, checkRolePermissions, resolveUserPersona } from '../services/agent.service.js';
 import { ingestDocument, seedInitialKnowledge } from '../services/rag.service.js';
-import { ensureAiSchema } from '../services/ai-gateway.service.js';
+import { ensureAiSchema, calculateCost } from '../services/ai-gateway.service.js';
+import { computePercentile } from '../services/ai-telemetry.service.js';
 import { recordAuditEvent } from '../services/audit-log.service.js';
 
 // Rate Limiting Buckets for AI Copilot (P0.1)
@@ -346,10 +347,15 @@ export async function handleAiRoutes(request, env, me, path, url) {
       } else if (range === 'month') {
         sinceIso = new Date(Date.now() - 30 * 86400000).toISOString().slice(0, 10);
       }
+      await ensureAiSchema(env);
       const { results: rows = [] } = await env.DB.prepare(`
         SELECT l.id, l.user_id, l.conversation_id, l.session_role, l.query_text, l.response_text,
-               l.provider, l.model_name, l.prompt_tokens, l.completion_tokens, l.ttft_ms,
-               l.total_latency_ms, l.created_at,
+               l.provider, l.model_name, l.prompt_tokens, l.completion_tokens, l.embedding_tokens,
+               l.estimated_cost_usd, l.estimated_cost_vnd, l.token_source,
+               l.retrieval_latency_ms, l.ttft_ms, l.llm_latency_ms, l.total_latency_ms,
+               l.top_chunk_score, l.retrieved_chunk_count, l.retrieval_status, l.citation_matched,
+               l.retrieved_chunks_json, l.admin_retrieval_verdict, l.admin_retrieval_note, l.user_rating,
+               l.created_at,
                u.full_name, u.employee_code, u.department, u.position
           FROM ai_generation_logs l
           LEFT JOIN users u ON u.id = l.user_id
@@ -382,6 +388,150 @@ export async function handleAiRoutes(request, env, me, path, url) {
     } catch (error) {
       console.error('Admin AI chat logs error:', error);
       return err(500, 'Không thể tải lịch sử chat AI');
+    }
+  }
+
+  // 1c. Admin LLMOps Telemetry Summary (Cost, Latency P50/P95, Retrieval Accuracy)
+  if (path === '/api/ai/admin/telemetry-summary' && request.method === 'GET') {
+    const isAdminOrBgd = me.role === 'admin' || /giám\s*đốc/i.test(String(me.department || ''));
+    if (!isAdminOrBgd) return err(403, 'Chỉ Admin / Ban Giám Đốc mới có quyền xem báo cáo LLMOps');
+    try {
+      await ensureAiSchema(env);
+      const range = String(url.searchParams.get('range') || 'month').toLowerCase();
+      let sinceIso = '';
+      if (range === 'today') {
+        const d = new Date(Date.now() + 7 * 3600 * 1000);
+        sinceIso = `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(d.getUTCDate()).padStart(2, '0')}`;
+      } else if (range === 'week') {
+        sinceIso = new Date(Date.now() - 7 * 86400000).toISOString().slice(0, 10);
+      } else if (range === 'month') {
+        sinceIso = new Date(Date.now() - 30 * 86400000).toISOString().slice(0, 10);
+      }
+
+      const { results: rows = [] } = await env.DB.prepare(`
+        SELECT provider, model_name, prompt_tokens, completion_tokens, embedding_tokens,
+               estimated_cost_usd, estimated_cost_vnd,
+               retrieval_latency_ms, ttft_ms, llm_latency_ms, total_latency_ms,
+               top_chunk_score, retrieved_chunk_count, retrieval_status, citation_matched,
+               admin_retrieval_verdict, user_rating
+          FROM ai_generation_logs
+         ${sinceIso ? 'WHERE substr(created_at, 1, 10) >= ?' : ''}
+         ORDER BY created_at DESC
+         LIMIT 2000
+      `).bind(...(sinceIso ? [sinceIso] : [])).all();
+
+      let totalPrompt = 0;
+      let totalCompletion = 0;
+      let totalEmbedding = 0;
+      let totalCostUsd = 0;
+      let totalCostVnd = 0;
+      let ragTotal = 0;
+      let ragOk = 0;
+      let lowConfidenceCount = 0;
+      let emptyCount = 0;
+      let verdictTotal = 0;
+      let verdictRelevant = 0;
+      const byModel = new Map();
+
+      for (const r of rows) {
+        const pt = Number(r.prompt_tokens || 0);
+        const ct = Number(r.completion_tokens || 0);
+        const et = Number(r.embedding_tokens || 0);
+        const fallbackCost = calculateCost(r.provider, r.model_name, pt, ct, et);
+        const cUsd = Number(r.estimated_cost_usd || 0) > 0 ? Number(r.estimated_cost_usd) : fallbackCost.costUsd;
+        const cVnd = Number(r.estimated_cost_vnd || 0) > 0 ? Number(r.estimated_cost_vnd) : fallbackCost.costVnd;
+
+        totalPrompt += pt;
+        totalCompletion += ct;
+        totalEmbedding += et;
+        totalCostUsd += cUsd;
+        totalCostVnd += cVnd;
+
+        const st = String(r.retrieval_status || 'ok');
+        if (st !== 'skipped_non_rag') {
+          ragTotal += 1;
+          if (st === 'ok') ragOk += 1;
+          else if (st === 'low_confidence') lowConfidenceCount += 1;
+          else if (st === 'empty') emptyCount += 1;
+        }
+        if (r.admin_retrieval_verdict === 'relevant' || r.admin_retrieval_verdict === 'partial' || r.admin_retrieval_verdict === 'irrelevant') {
+          verdictTotal += 1;
+          if (r.admin_retrieval_verdict === 'relevant') verdictRelevant += 1;
+        }
+
+        const mKey = `${r.provider || 'unknown'}/${r.model_name || 'default'}`;
+        const cur = byModel.get(mKey) || { model: mKey, requests: 0, tokens: 0, cost_usd: 0, cost_vnd: 0 };
+        cur.requests += 1;
+        cur.tokens += pt + ct + et;
+        cur.cost_usd = Number((cur.cost_usd + cUsd).toFixed(6));
+        cur.cost_vnd = Math.round(cur.cost_vnd + cVnd);
+        byModel.set(mKey, cur);
+      }
+
+      return json({
+        ok: true,
+        range,
+        summary: {
+          total_requests: rows.length,
+          tokens: {
+            prompt: totalPrompt,
+            completion: totalCompletion,
+            embedding: totalEmbedding,
+            total: totalPrompt + totalCompletion + totalEmbedding,
+          },
+          cost: {
+            usd: Number(totalCostUsd.toFixed(6)),
+            vnd: Math.round(totalCostVnd),
+          },
+          latency: {
+            retrieval_p50_ms: computePercentile(rows.map(r => r.retrieval_latency_ms), 50),
+            retrieval_p95_ms: computePercentile(rows.map(r => r.retrieval_latency_ms), 95),
+            ttft_p50_ms: computePercentile(rows.map(r => r.ttft_ms), 50),
+            ttft_p95_ms: computePercentile(rows.map(r => r.ttft_ms), 95),
+            total_p50_ms: computePercentile(rows.map(r => r.total_latency_ms), 50),
+            total_p95_ms: computePercentile(rows.map(r => r.total_latency_ms), 95),
+          },
+          retrieval: {
+            rag_requests: ragTotal,
+            hit_rate_pct: ragTotal > 0 ? Math.round((ragOk / ragTotal) * 100) : 100,
+            low_confidence_count: lowConfidenceCount,
+            empty_count: emptyCount,
+            admin_verified_count: verdictTotal,
+            admin_accuracy_pct: verdictTotal > 0 ? Math.round((verdictRelevant / verdictTotal) * 100) : null,
+          },
+          by_model: Array.from(byModel.values()).sort((a, b) => b.requests - a.requests),
+        },
+      });
+    } catch (error) {
+      console.error('Telemetry summary error:', error);
+      return err(500, 'Không thể tổng hợp báo cáo LLMOps');
+    }
+  }
+
+  // 1d. Admin Retrieval Verdict (Mark retrieved documents as relevant / partial / irrelevant)
+  const verdictMatch = path.match(/^\/api\/ai\/admin\/chat-logs\/([^/]+)\/retrieval-verdict$/);
+  if (verdictMatch && request.method === 'PATCH') {
+    const isAdminOrBgd = me.role === 'admin' || /giám\s*đốc/i.test(String(me.department || ''));
+    if (!isAdminOrBgd) return err(403, 'Chỉ Admin / Ban Giám Đốc mới có quyền gắn nhãn tài liệu RAG');
+    try {
+      await ensureAiSchema(env);
+      const logId = decodeURIComponent(verdictMatch[1]);
+      const body = await request.json().catch(() => ({}));
+      const verdict = String(body.verdict || '').trim().toLowerCase();
+      if (!['relevant', 'partial', 'irrelevant', ''].includes(verdict)) {
+        return err(400, 'Giá trị verdict phải là relevant, partial, irrelevant hoặc rỗng');
+      }
+      const note = String(body.note || '').trim().slice(0, 400);
+      const r = await env.DB.prepare(`
+        UPDATE ai_generation_logs
+           SET admin_retrieval_verdict = ?, admin_retrieval_note = ?
+         WHERE id = ?
+      `).bind(verdict, note, logId).run();
+      if (!r.meta.changes) return err(404, 'Không tìm thấy bản ghi log AI');
+      return json({ ok: true, id: logId, verdict, note });
+    } catch (error) {
+      console.error('Retrieval verdict update error:', error);
+      return err(500, 'Không thể lưu đánh giá tài liệu');
     }
   }
 
